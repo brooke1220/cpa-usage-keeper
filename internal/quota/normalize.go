@@ -57,6 +57,13 @@ func NormalizeQuotaRows(output ProviderOutput) []QuotaRow {
 			return nil
 		}
 		return normalizeKimiQuotaRows(*result)
+	case metaResult:
+		return normalizeMetaQuotaRows(result)
+	case *metaResult:
+		if result == nil {
+			return nil
+		}
+		return normalizeMetaQuotaRows(*result)
 	case XAIResult:
 		return normalizeXAIQuotaRows(result)
 	case *XAIResult:
@@ -67,6 +74,43 @@ func NormalizeQuotaRows(output ProviderOutput) []QuotaRow {
 	default:
 		return nil
 	}
+}
+
+func normalizeMetaQuotaRows(result metaResult) []QuotaRow {
+	rows := make([]QuotaRow, 0, 2)
+	for _, item := range []struct {
+		key, label string
+		window     *metaWindow
+	}{
+		{"meta.window", "Current", result.Window},
+		{"meta.weekly", "Weekly", result.Weekly},
+	} {
+		if item.window == nil {
+			continue
+		}
+		// Meta 不参与本地窗口用量回填或预估；重置时间和时长仅来自上游。
+		row := QuotaRow{Key: item.key, Label: item.label, Scope: "meta_window", UsedPercent: item.window.UsedPercent, ResetAt: item.window.ResetAt}
+		if minutes := item.window.DurationMinutes; minutes != nil {
+			row.Window = &QuotaWindow{Duration: minutes, Unit: "minutes"}
+			// 非标准窗口也展示真实时长；仅缺失时长时保留 Current。
+			row.Label = fmt.Sprintf("%gmin", *minutes)
+			if math.Mod(*minutes, 60) == 0 {
+				row.Label = fmt.Sprintf("%gh", *minutes/60)
+			}
+			seconds := *minutes * 60
+			if seconds > 0 && seconds < math.MaxInt64 && math.Trunc(seconds) == seconds {
+				wholeSeconds := int64(seconds)
+				row.Window.Seconds = &wholeSeconds
+				if wholeSeconds == quotaWindowFiveHourSeconds {
+					row.Label = "5h"
+				} else if wholeSeconds == quotaWindowSevenDaySeconds {
+					row.Label = "Weekly"
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func normalizeClaudeQuotaRows(result ClaudeResult) []QuotaRow {
@@ -285,7 +329,10 @@ func normalizeAntigravityQuotaRows(result AntigravityResult) []QuotaRow {
 	}
 	rows := make([]QuotaRow, 0)
 	for groupIndex, group := range result.Quota.Groups {
-		groupKey := antigravityQuotaGroupKey(group.DisplayName, groupIndex)
+		if isDeprecatedAntigravityArgonGroup(group) {
+			continue
+		}
+		groupKey := antigravityQuotaGroupKey(group, groupIndex)
 		groupLabel := firstNonEmpty(group.DisplayName, fmt.Sprintf("Quota Group %d", groupIndex+1))
 		groupRows := make([]QuotaRow, 0, len(group.Buckets))
 		for bucketIndex, bucket := range group.Buckets {
@@ -315,7 +362,31 @@ func normalizeAntigravityQuotaRows(result AntigravityResult) []QuotaRow {
 	return rows
 }
 
-func antigravityQuotaGroupKey(displayName string, groupIndex int) string {
+func antigravityNormalizedWords(displayName string) []string {
+	return strings.FieldsFunc(strings.ToLower(strings.TrimSpace(displayName)), func(value rune) bool {
+		return (value < 'a' || value > 'z') && (value < '0' || value > '9')
+	})
+}
+
+func isDeprecatedAntigravityArgonBucketID(bucketID string) bool {
+	return strings.EqualFold(strings.TrimSpace(bucketID), "gemini-argon-wtu-weekly")
+}
+
+// isDeprecatedAntigravityArgonGroup 识别已下线的独立 Argon 组，避免其回退误命中 Gemini Models 组键产生冲突。
+func isDeprecatedAntigravityArgonGroup(group AntigravityQuotaGroup) bool {
+	if strings.Join(antigravityNormalizedWords(group.DisplayName), " ") == "gemini 4 argon" {
+		return true
+	}
+	for _, bucket := range group.Buckets {
+		if isDeprecatedAntigravityArgonBucketID(bucket.BucketID) {
+			return true
+		}
+	}
+	return false
+}
+
+func antigravityQuotaGroupKey(group AntigravityQuotaGroup, groupIndex int) string {
+	displayName := group.DisplayName
 	if knownKey, ok := knownAntigravityQuotaGroupKey(displayName); ok {
 		return knownKey
 	}
@@ -341,9 +412,7 @@ func antigravityQuotaGroupKey(displayName string, groupIndex int) string {
 }
 
 func knownAntigravityQuotaGroupKey(displayName string) (string, bool) {
-	words := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(displayName)), func(value rune) bool {
-		return (value < 'a' || value > 'z') && (value < '0' || value > '9')
-	})
+	words := antigravityNormalizedWords(displayName)
 	hasGemini := false
 	hasClaude := false
 	hasGPT := false

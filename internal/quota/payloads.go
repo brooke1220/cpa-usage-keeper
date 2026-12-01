@@ -40,22 +40,34 @@ func parseAntigravityQuotaPayload(response *apicall.Response) (*AntigravityQuota
 			DisplayName: stringField(groupObject, "displayName", "display_name"),
 			Description: stringField(groupObject, "description"),
 		}
+		if isDeprecatedAntigravityArgonGroup(group) {
+			continue
+		}
+		deprecatedArgon := false
 		for _, rawBucket := range arrayField(groupObject, "buckets") {
 			bucketObject := rawObject(rawBucket)
 			if bucketObject == nil {
 				continue
+			}
+			bucketID := stringField(bucketObject, "bucketId", "bucket_id")
+			if isDeprecatedAntigravityArgonBucketID(bucketID) {
+				deprecatedArgon = true
+				break
 			}
 			remainingFraction := quotaFractionPtrField(bucketObject, "remainingFraction", "remaining_fraction")
 			if remainingFraction == nil {
 				continue
 			}
 			group.Buckets = append(group.Buckets, AntigravityQuotaBucket{
-				BucketID:          stringField(bucketObject, "bucketId", "bucket_id"),
+				BucketID:          bucketID,
 				DisplayName:       stringField(bucketObject, "displayName", "display_name"),
 				Window:            stringField(bucketObject, "window"),
 				RemainingFraction: remainingFraction,
 				ResetTime:         stringField(bucketObject, "resetTime", "reset_time"),
 			})
+		}
+		if deprecatedArgon {
+			continue
 		}
 		if len(group.Buckets) > 0 {
 			payload.Groups = append(payload.Groups, group)

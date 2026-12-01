@@ -192,3 +192,10 @@ git diff --check
 - 排行只在 `LocalRankingService.Leaderboard` 读取时排除隐藏 Key：后台聚合和快照不变，取消隐藏后立即恢复；先排除再计算，综合分归一化样本不包含隐藏 Key，其余 Key 依次补位。合并时不要把过滤移到聚合阶段，否则取消隐藏后需要等新快照，历史完整日也无法恢复。
 - 用量页在 `GetAPIKeyTimeUsage` 中跳过隐藏 Key：不出现在列表、明细和合计中，也不转入“未归属”用量；筛选框残留选中隐藏 Key 时返回空结果，不返回 404。
 - 回归依据为 `internal/ranking/test/local_hidden_keys_test.go`、`internal/service/test/api_key_time_usage_hidden_test.go`、`internal/api/test/hidden_api_keys_test.go` 和 `web/src/components/usage/test/HiddenApiKeysSettingsCard.test.tsx`。
+
+
+## 2026-12-01 上游社区排行与请求事件更新兼容
+
+- 管理员 `/ranking` 继续使用旧版本地实现。合并排除社区排行的页面、Key 只读入口、服务端路由、身份配置和同步任务。两种启动模式继续通过 `installReadyApp` 移交 `LocalRanking`，并保留排行及用量的隐藏 Key 设置。
+- 用量 `api_key_time` 和上游 `quota_history` 共用水位表。`20261125_quota_history_persisted_stats` 重建表时保留本地用量游标和更新时间，两个水位均可继续推进。
+- 请求事件实时流适用于拉取和纯推送模式。快照和增量沿用 CPA 来源筛选与展示名称，实时游标绑定所选来源。模型页承接上游定价设置，纯推送模式仍可管理定价。

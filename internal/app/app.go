@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"cpa-usage-keeper/internal/ranking"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +18,7 @@ import (
 	"cpa-usage-keeper/internal/poller"
 	"cpa-usage-keeper/internal/pricing"
 	"cpa-usage-keeper/internal/quota"
+	"cpa-usage-keeper/internal/ranking"
 	"cpa-usage-keeper/internal/releasecheck"
 	"cpa-usage-keeper/internal/repository"
 	"cpa-usage-keeper/internal/service"
@@ -145,11 +145,15 @@ func buildReadyApp(cfg config.Config, db, readDB *gorm.DB, logCloser io.Closer, 
 	pricingCatalog := pricing.NewCatalog(pricingSnapshot)
 	// 单个 App 共享一把费用读取许可，供 HTTP 费用请求和后续手动重算协调。
 	costReadGate := service.NewCostReadGate()
+	usageEventsLive := service.NewUsageEventsNotifier()
 
+	// 单 writer aggregation runner 维护 rollups、Identity 与限额历史持久化，并在 App.Run 时主动追平。
+	usageAggregationRunner := poller.NewUsageAggregationRunner(db)
 	cpaClient := cpa.NewClient(cfg.CPABaseURL, cfg.CPAManagementKey, cfg.RequestTimeout, cfg.TLSSkipVerify)
 	quotaService := quota.NewServiceWithOptions(db, cpaClient, quota.ServiceOptions{
 		RefreshWorkerLimit:            cfg.QuotaRefreshWorkerLimit,
 		QuotaUpstreamResponsesEnabled: cfg.QuotaUpstreamResponsesEnabled,
+		QuotaHistoryChangeNotifier:    usageAggregationRunner,
 	})
 	prepared := false
 	defer func() {
@@ -177,8 +181,6 @@ func buildReadyApp(cfg config.Config, db, readDB *gorm.DB, logCloser io.Closer, 
 	if err != nil {
 		return nil, fmt.Errorf("initialize local ranking runner: %w", err)
 	}
-	// 单 writer aggregation runner 只维护 rollups/Identity，并在 App.Run 时主动追平。
-	usageAggregationRunner := poller.NewUsageAggregationRunner(db)
 	pluginAPIKeyRunner := poller.NewPluginAPIKeyRunner(db)
 	// 同一个版本协调器连接后台快照与所有凭据修改入口，网络调用仍使用原有路径锁。
 	credentialMetadata := &service.CredentialMetadataCoordinator{}
@@ -193,6 +195,7 @@ func buildReadyApp(cfg config.Config, db, readDB *gorm.DB, logCloser io.Closer, 
 		RecentUsageEvents: recentUsageCache,
 		// usage 与 metadata 提交后只唤醒单 writer runner，不在前台链路执行派生聚合。
 		UsageAggregationNotifier: usageAggregationRunner,
+		UsageEventsLive:          usageEventsLive,
 		// Header 独立进入 Quota worker 的惰性一分钟窗口，不再等待 Overview 水位。
 		UsageHeaderQuota: quotaService,
 		PluginAPIKeys:    pluginAPIKeyRunner,
@@ -306,12 +309,14 @@ func buildReadyApp(cfg config.Config, db, readDB *gorm.DB, logCloser io.Closer, 
 			authHandler,
 			cfg.AppBasePath,
 			api.OptionalProviders{
-				UsageIdentity: usageIdentityService,
-				CostReadGate:  costReadGate,
-				ErrorEvents:   errorEventService,
-				Quota:         quotaService,
-				CPAAPIKeys:    cpaAPIKeyService,
-				Credentials:   credentialsManagementService,
+				UsageIdentity:          usageIdentityService,
+				CostReadGate:           costReadGate,
+				UsageEventsLive:        usageEventsLive,
+				UsageEventsLiveContext: lifecycleCtx,
+				ErrorEvents:            errorEventService,
+				Quota:                  quotaService,
+				CPAAPIKeys:             cpaAPIKeyService,
+				Credentials:            credentialsManagementService,
 				// 凭证与 AI 供应商共用一个 service，路由层按类型分发。
 				CredentialStatus:   credentialStatusService,
 				CredentialPriority: credentialPriorityService,
@@ -320,6 +325,7 @@ func buildReadyApp(cfg config.Config, db, readDB *gorm.DB, logCloser io.Closer, 
 				LocalRanking:       localRankingService,
 				WorkHours:          workhours.NewService(db, workClock),
 				Ingest:             pushReceiver,
+				Models:             cpaClient,
 				Status: api.StatusRouteConfig{
 					IngestMode:                 cfg.IngestMode(),
 					Ingest:                     pushReceiver,
@@ -336,6 +342,7 @@ func buildReadyApp(cfg config.Config, db, readDB *gorm.DB, logCloser io.Closer, 
 // appAuthConfig 让启动外壳和完整路由使用同一 BasePath、TLS 页面祖先及认证约束。
 func appAuthConfig(cfg config.Config) api.AuthConfig {
 	return api.AuthConfig{
+
 		Enabled:              cfg.AuthEnabled,
 		DisableAPIKeyLogin:   !cfg.CPAConfigured(),
 		IngestMode:           cfg.IngestMode(),

@@ -109,6 +109,9 @@ func TestOrderedMigrationsPreservesExecutionOrder(t *testing.T) {
 		"20261028_usage_event_source_id_index",
 		"20261028_plugin_api_key_sources",
 		"20261104_api_key_task_parent_indexes",
+		"20261029_usage_identity_siwc_fields",
+		"20261123_usage_overview_six_dimensions",
+		"20261125_quota_history_persisted_stats",
 	}
 	assertStringSlicesEqual(t, want, got)
 }

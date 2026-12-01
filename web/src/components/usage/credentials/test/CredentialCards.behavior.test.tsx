@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import i18n from '@/i18n'
 import type { UsageQuotaRow } from '@/lib/types'
-import { CredentialQuotaPanel, CredentialsSection } from '../CredentialsSection'
+import { CredentialQuotaPanel } from '../quota/CredentialQuotaPanel'
+import { CredentialsSection } from '../CredentialsSection'
 import { buildCredentialRows } from '../credentialViewModels'
 import { createCredentialSectionProps, createSectionIdentity } from './credentialSectionFixtures'
 
@@ -81,7 +82,7 @@ describe('credential compact card data', () => {
     expect(quotaPanel().textContent).toContain('1.00M')
     expect(quotaPanel().textContent).toContain('$2.50')
     expect(quotaPanel().textContent).not.toContain('4.00M')
-    const estimated = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Estimated')!
+    const estimated = container.querySelector<HTMLButtonElement>('button[aria-label="Estimated usage"]')!
     await act(async () => estimated.click())
 
     expect(quotaPanel().textContent).toContain('4.00M')
@@ -138,6 +139,59 @@ describe('credential compact card data', () => {
     expect(flatQuota.textContent).toContain('Other Provider Group')
     expect(container.textContent).toContain('Gemini Models explanation')
     expect(container.textContent).toContain('Claude and GPT models explanation')
+  })
+
+  it('renders only Gemini and Claude & GPT as canonical Antigravity groups while unknown groups fall back flat', async () => {
+    const identity = createSectionIdentity({ type: 'antigravity', provider: 'antigravity' })
+    const rawQuotas = [
+      quota('bucket.antigravity-gemini-models.gemini-weekly', 604_800, {
+        label: 'Weekly', scope: 'quota_group', groupKey: 'antigravity-gemini-models', groupLabel: 'Gemini Models', groupDescription: 'Gemini explanation',
+        usedPercent: undefined, remainingFraction: 0.5, window_usage_tokens: 200, window_usage_cost: 1,
+      }),
+      quota('bucket.antigravity-gemini-4-argon.gemini-argon-wtu-weekly', 604_800, {
+        label: 'Weekly', scope: 'quota_group', groupKey: 'antigravity-gemini-4-argon', groupLabel: 'Gemini 4 Argon',
+        groupDescription: 'Legacy Argon explanation', usedPercent: undefined, remainingFraction: 0.44,
+        resetAt: '2099-10-30T09:33:19Z', window_usage_tokens: 100, window_usage_cost: 0.5,
+      }),
+      quota('bucket.antigravity-other-models.other-weekly', 604_800, {
+        label: 'Other Weekly', scope: 'quota_group', groupKey: 'antigravity-other-models', groupLabel: 'Other Models', groupDescription: 'Other group explanation',
+      }),
+    ]
+    const row = buildCredentialRows([identity], new Map([[identity.identity, { id: identity.identity, quota: rawQuotas }]]))[0]
+    const render = async (quotaUsageMode: 'current' | 'estimated') => act(async () => root.render(<CredentialQuotaPanel row={row} quotaUsageMode={quotaUsageMode} variant="compact" timeZone="UTC" />))
+    await render('current')
+
+    expect(Array.from(container.querySelectorAll('[data-quota-group]'), (group) => group.getAttribute('data-quota-group'))).toEqual([
+      'antigravity-gemini-models',
+    ])
+    expect(Array.from(container.querySelectorAll('[data-quota-key]'), (bar) => bar.getAttribute('data-quota-key'))).toEqual(rawQuotas.map((item) => item.key))
+    const legacyArgon = container.querySelector<HTMLElement>('[data-quota-key="bucket.antigravity-gemini-4-argon.gemini-argon-wtu-weekly"]')!
+    const other = container.querySelector<HTMLElement>('[data-quota-key="bucket.antigravity-other-models.other-weekly"]')!
+    expect(legacyArgon.closest('[data-quota-group]')).toBeNull()
+    expect(other.closest('[data-quota-group]')).toBeNull()
+    expect(other.className).toContain('credentialQuotaBarTooltipRight')
+    expect(container.textContent).toContain('Gemini explanation')
+    expect(container.textContent).toContain('Other group explanation')
+    const gemini = container.querySelector<HTMLElement>('[data-quota-group="antigravity-gemini-models"]')!
+    expect(gemini.textContent).toContain('200')
+    expect(gemini.textContent).toContain('$1.00')
+    await render('estimated')
+    expect(gemini.textContent).toContain('400')
+    expect(gemini.textContent).toContain('$2.00')
+  })
+
+  it('preserves canonical grouping without provider or row-key restrictions', async () => {
+    const identity = createSectionIdentity({ type: 'codex', provider: 'codex' })
+    const row = buildCredentialRows([identity], new Map([[identity.identity, { id: identity.identity, quota: [
+      quota('legacy.gemini', 604_800, { scope: 'quota_group', groupKey: 'antigravity-gemini-models', groupLabel: 'Gemini Models' }),
+      quota('legacy.claude', 604_800, { scope: 'quota_group', groupKey: 'antigravity-claude-and-gpt-models', groupLabel: 'Claude and GPT models' }),
+    ] }]]))[0]
+    await act(async () => root.render(<CredentialQuotaPanel row={row} quotaUsageMode="current" variant="compact" />))
+    expect(Array.from(container.querySelectorAll('[data-quota-group]'), (group) => group.getAttribute('data-quota-group'))).toEqual([
+      'antigravity-gemini-models', 'antigravity-claude-and-gpt-models',
+    ])
+    expect(container.querySelectorAll('[data-quota-key]')).toHaveLength(2)
+    expect(container.textContent).not.toContain('Argon')
   })
 
   it('refreshes the compact reset tooltip from the current snapshot in the project timezone', async () => {

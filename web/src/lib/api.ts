@@ -1,5 +1,5 @@
 import { type AnalysisLatencyDiagnostics, type AnalysisResponse, type CredentialsManagementResponse, type AuthManagedSessionsResponse, type AuthSessionResponse, type CodexQuotaHistoryResponse, type CpaApiKeyDisplayItem, type CpaApiKeyOptionsResponse, type CpaApiKeySettingsResponse, type CpaApiKeysResponse, type ErrorEventsResponse, type HiddenCpaApiKeysResponse, type OverviewRealtimeBlock, type OverviewRealtimeWindow, type PricingSyncSource, type QuotaAutoRefreshSettings, type StatusResponse, type UpdateCheckResponse, type UsageActivityRequest, type UsageActivityResponse, type UsageEventModelFilterOptionsResponse, type UsageEventRequestLogResponse, type UsageEventSourceFilterOptionsResponse, type UsageRangeRequest, type UsageIdentitiesPageResponse, type UsageIdentitiesResponse, type UsageEventsResponse, type UsageIdentity, type UsageIdentityAuthType, type UsageOverviewComparisons, type UsageOverviewResponse, type UsageQuotaCacheResponse, type UsageQuotaInspectionStatusResponse, type UsageQuotaRefreshResponse, type UsageQuotaRefreshTaskResponse, type UsageQuotaResetCreditsResponse, type UsageQuotaResetResponse, type VersionResponse } from './types'
-import type { DeletePricingModelResponse, ModelPricingConfig, PricingErrorResponse, PricingFieldError, PricingModelOptionsResponse, PricingModelsResponse, PricingRecalculationOptions, PricingRecalculationTask, PricingSyncApplyRequest, PricingSyncApplyResponse, PricingSyncFetchResponse, SavePricingModelResponse, StartPricingRecalculationRequest, StartPricingRecalculationResponse } from './types'
+import type { DeletePricingModelResponse, ModelPricingConfig, PricingErrorResponse, PricingFieldError, PricingModelOptionsResponse, PricingModelsResponse, PricingRecalculationOptions, PricingRecalculationTask, PricingSyncApplyRequest, PricingSyncApplyResponse, PricingSyncFetchResponse, SavePricingModelResponse, StartPricingRecalculationRequest, StartPricingRecalculationResponse, UsageIdentityModelsRange, UsageIdentityModelsResponse } from './types'
 import { isCPAMCEmbed } from '@/embed/cpamcEmbed'
 import { resolveUsageRequestRange } from '@/utils/usage/rangeQuery'
 
@@ -8,6 +8,7 @@ export class ApiError extends Error {
   code?: string
   // 价格表单按字段路径标红，分支冲突用 branch_ids 指明双方。
   fields?: PricingFieldError[]
+  retryAfterMs?: number
 
   constructor(message: string, status: number, code?: string, fields?: PricingFieldError[]) {
     super(message)
@@ -500,6 +501,8 @@ export interface FetchUsageEventsOptions {
   pageSize?: number
   cursorMode?: boolean
   cursor?: string
+  includeLive?: boolean
+  liveCursor?: string
   model?: string
   // Request Events 页面沿用 Source 命名；这里传的是 usage identity，后端会转换为 auth_index 查询。
   source?: string
@@ -533,6 +536,9 @@ function buildUsageEventsParams(request: UsageRangeRequest | undefined, options?
   const cursor = options?.cursor?.trim()
   if (includePagination && cursor) {
     params.set('cursor', cursor)
+  }
+  if (includePagination && options?.includeLive === true) {
+    params.set('include_live', '1')
   }
   const model = options?.model?.trim()
   if (model) {
@@ -578,10 +584,35 @@ export async function fetchUsageEventSourceFilterOptions(signal?: AbortSignal): 
   return response.json()
 }
 
+// 实时流继续使用 apiFetch，以保留 cookie、CPAMC header 与 base path 合同。
+export async function openUsageEventsLive(request: UsageRangeRequest, options: FetchUsageEventsOptions, signal: AbortSignal): Promise<Response> {
+  const params = buildUsageEventsParams(request, options)
+  params.delete('include_live')
+  const liveCursor = options.liveCursor?.trim()
+  if (liveCursor) {
+    params.set('live_cursor', liveCursor)
+  }
+  const response = await apiFetch(`${apiPath('/usage/events/live')}?${params.toString()}`, { signal, cache: 'no-store', headers: { Accept: 'text/event-stream' } })
+  if (response.status === 429) {
+    const value = response.headers.get('Retry-After') ?? ''
+    const seconds = Number(value)
+    const delay = Number.isFinite(seconds) && value.trim() ? seconds * 1000 : Date.parse(value) - Date.now()
+    const error = new ApiError('Live connection capacity is full', 429)
+    error.retryAfterMs = Number.isFinite(delay) ? Math.max(delay, 1000) : 5000
+    throw error
+  }
+  if (!response.ok) await parseApiError(response, `Failed to connect to live usage events: ${response.status}`)
+  if (!response.body || !response.headers.get('Content-Type')?.toLowerCase().startsWith('text/event-stream')) {
+    throw new ApiError('Live usage events are not supported by this server', 501)
+  }
+  return response
+}
+
 export async function fetchUsageEvents(request: UsageRangeRequest | undefined, signal?: AbortSignal, options?: FetchUsageEventsOptions): Promise<UsageEventsResponse> {
   const params = buildUsageEventsParams(request, options)
   const query = params.toString()
-  const response = await apiFetch(`${apiPath('/usage/events')}${query ? `?${query}` : ''}`, { signal })
+  const init: RequestInit = options?.includeLive === true ? { signal, cache: 'no-store' } : { signal }
+  const response = await apiFetch(`${apiPath('/usage/events')}${query ? `?${query}` : ''}`, init)
   if (!response.ok) {
     await parseApiError(response, `Failed to load usage events: ${response.status}`)
   }
@@ -664,6 +695,15 @@ export async function fetchUsageIdentity(id: string, signal?: AbortSignal): Prom
   return response.json()
 }
 
+export async function fetchUsageIdentityModels(id: string, range: UsageIdentityModelsRange, signal?: AbortSignal): Promise<UsageIdentityModelsResponse> {
+  const params = new URLSearchParams({ range })
+  const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}/models?${params}`), { signal })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to load identity model usage: ${response.status}`)
+  }
+  return response.json()
+}
+
 export async function fetchUsageIdentitiesPage(signal?: AbortSignal, options?: FetchUsageIdentitiesPageOptions): Promise<UsageIdentitiesPageResponse> {
   // Credentials 两个分区共用分页接口，通过 auth_type 控制服务端过滤。
   const params = new URLSearchParams()
@@ -734,7 +774,7 @@ export async function fetchUsageQuotaCache(authIndexes: string[], signal?: Abort
 }
 
 export interface FetchCodexQuotaHistoryOptions {
-  windowRole?: 'primary' | 'secondary'
+  windowRole?: string
 }
 
 export async function fetchCodexQuotaHistory(
@@ -1061,6 +1101,20 @@ export async function fetchUpdateCheck(signal?: AbortSignal): Promise<UpdateChec
   if (!response.ok) {
     await parseApiError(response, `Failed to check for updates: ${response.status}`)
   }
+  return response.json()
+}
+
+export interface AvailableModel {
+  id: string
+  owned_by?: string
+  object?: string
+  created?: number
+}
+
+// 当前 CPA 目录与价格编辑器的历史模型候选分开读取。
+export async function fetchAvailableModels(signal?: AbortSignal): Promise<{ object: string; data: AvailableModel[] }> {
+  const response = await apiFetch(apiPath('/models'), { signal, cache: 'no-store' })
+  if (!response.ok) await parseApiError(response, `Failed to load available models: ${response.status}`)
   return response.json()
 }
 

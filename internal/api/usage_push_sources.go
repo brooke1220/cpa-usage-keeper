@@ -28,10 +28,17 @@ func loadUsageEventResolver(c *gin.Context, local service.UsageIdentityProvider,
 }
 
 // loadUsageEventPageResolver 只为当前页出现的推送凭据查名称；整页都是本机事件时不读推送目录。
-func loadUsageEventPageResolver(c *gin.Context, local service.UsageIdentityProvider, sources *ingest.Sources, rows []servicedto.UsageEventRecord) (usageIdentityResolver, error) {
-	resolver, err := loadLocalUsageEventResolver(c, local)
-	if err != nil || sources == nil {
-		return resolver, err
+func loadUsageEventPageResolver(ctx context.Context, local service.UsageIdentityProvider, sources *ingest.Sources, rows []servicedto.UsageEventRecord) (usageIdentityResolver, error) {
+	var resolver usageIdentityResolver
+	if local != nil {
+		identities, err := local.ListActiveUsageIdentities(ctx)
+		if err != nil {
+			return resolver, err
+		}
+		resolver = newUsageIdentityResolver(identities)
+	}
+	if sources == nil {
+		return resolver, nil
 	}
 	hasPushedRows := false
 	authIndexes := make([]string, 0, len(rows))
@@ -47,11 +54,11 @@ func loadUsageEventPageResolver(c *gin.Context, local service.UsageIdentityProvi
 	if !hasPushedRows {
 		return resolver, nil
 	}
-	pushed, err := sources.UsageIdentitiesFor(c.Request.Context(), authIndexes)
+	pushed, err := sources.UsageIdentitiesFor(ctx, authIndexes)
 	if err != nil {
 		return resolver, err
 	}
-	return withPushedUsageNames(c.Request.Context(), resolver, sources, pushed)
+	return withPushedUsageNames(ctx, resolver, sources, pushed)
 }
 
 func loadLocalUsageEventResolver(c *gin.Context, local service.UsageIdentityProvider) (usageIdentityResolver, error) {

@@ -177,6 +177,8 @@ export interface RealtimeUsageTopItem {
   key: string
   label: string
   tokens: number
+  input_tokens?: number
+  cache_read_tokens?: number
   requests: number
   cost?: number | null
   share: number
@@ -343,6 +345,11 @@ export interface UsageEventsResponse {
   total_pages: number
   next_cursor?: string
   has_more?: boolean
+  live_cursor?: string
+  range_start?: string
+  range_end?: string
+  end_exclusive?: boolean
+  snapshot_at?: string
 }
 
 export interface ErrorEvent {
@@ -405,6 +412,35 @@ export interface UsageEventSourceFilterOptionsResponse {
 
 export type UsageIdentityAuthType = 1 | 2
 
+export type UsageIdentityModelsRange = 'today' | '7d' | '30d'
+
+export interface UsageIdentityModelTotals {
+  request_count: number
+  input_tokens: number
+  output_tokens: number
+  reasoning_tokens: number
+  cache_read_tokens: number
+  cache_creation_tokens: number
+  total_tokens: number
+  cost_usd: number
+  unavailable_cost_count: number
+  cost_available: boolean
+}
+
+export interface UsageIdentityModel extends UsageIdentityModelTotals {
+  model: string
+}
+
+export interface UsageIdentityModelsResponse {
+  identity_id: string
+  range: UsageIdentityModelsRange
+  timezone: string
+  range_start: string
+  range_end: string
+  models: UsageIdentityModel[]
+  summary: UsageIdentityModelTotals
+}
+
 export interface UsageCredentialHealthBucket {
   start_time: string
   end_time: string
@@ -460,6 +496,11 @@ export interface UsageIdentity {
   priority?: number
   disabled: boolean
   note?: string
+  siwc_bind_supported?: boolean | null
+  siwc_bound?: boolean | null
+  use_siwc?: boolean | null
+  siwc_status?: string | null
+  siwc_expires_at?: string | null
   subscription?: UsageSubscriptionInfo
   active_start?: string
   active_until?: string
@@ -614,9 +655,11 @@ export interface UsageQuotaCacheResponse {
   items: UsageQuotaCacheItem[]
 }
 
-// CodexQuotaHistoryWindow 以最近响应存在的 Primary/Secondary 角色为稳定键，并携带最新周期标题。
+// CodexQuotaHistoryWindow 以渠道窗口角色为稳定键，并携带可选模型池标签与最新周期标题。
 export interface CodexQuotaHistoryWindow {
-  window_role: 'primary' | 'secondary'
+  window_role: string
+  group_key?: string
+  group_label?: string
   window_kind?: 'five_hour' | 'weekly' | 'monthly'
   window_seconds: number
   has_current_cycle: boolean
@@ -646,6 +689,7 @@ export interface CodexQuotaHistoryTransition {
   is_direct: boolean
   interval_started_at: string
   interval_ended_at: string
+  usage_ready?: boolean
   usage: CodexQuotaHistoryUsage
   tokens_per_point: number
   cost_per_point: number
@@ -666,6 +710,8 @@ export interface CodexQuotaHistoryCycle {
   first_remaining_percent: number | null
   last_remaining_percent: number | null
   observation_count: number
+  usage_ready?: boolean
+  cost_stale?: boolean
   usage: CodexQuotaHistoryUsage
   transitions: CodexQuotaHistoryTransition[]
 }

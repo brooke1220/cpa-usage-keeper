@@ -85,6 +85,7 @@ describe('App session and navigation', () => {
 
   it.each([
     { role: 'admin', path: '/credentials', button: '[data-password-login]', page: 'Admin' },
+    { role: 'admin', path: '/ranking', button: '[data-password-login]', page: 'Admin' },
     { role: 'admin', path: '/analysis', button: '[data-password-login]', page: 'Admin' },
     { role: 'api_key_viewer', path: '/key-analysis', button: '[data-key-login]', page: 'Analysis' },
   ])('preserves the allowed path after $role login', async ({ role, path, button, page }) => {
@@ -102,6 +103,14 @@ describe('App session and navigation', () => {
     await act(async () => root.render(<App />));
     await act(async () => container.querySelector<HTMLButtonElement>('[data-password-login]')!.click());
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(`/cpa${path}?embed=cpamc&provider=codex&other=keep#details`);
+  });
+
+  it.each(['/ranking', '/key-ranking'])('redirects Key viewers away from %s', async (path) => {
+    window.history.replaceState(null, '', `/cpa${path}`);
+    api.getSession.mockResolvedValue({ authenticated: true, role: 'api_key_viewer' });
+    await act(async () => root.render(<App />));
+    expect(window.location.pathname).toBe('/cpa/key-overview');
+    expect(container.textContent).toContain('Overview');
   });
 
   it('drops administrator provider state when logging in as an API key viewer', async () => {

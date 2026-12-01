@@ -53,8 +53,8 @@ func NewCPAAPIKeyService(db *gorm.DB) CPAAPIKeyProvider {
 	return &cpaAPIKeyService{db: db}
 }
 
-func (s *cpaAPIKeyService) ListCPAAPIKeys(context.Context) ([]entities.CPAAPIKey, error) {
-	return repository.ListActiveCPAAPIKeys(s.db)
+func (s *cpaAPIKeyService) ListCPAAPIKeys(ctx context.Context) ([]entities.CPAAPIKey, error) {
+	return repository.ListActiveCPAAPIKeys(s.db.WithContext(ctx))
 }
 
 // FindActiveCPAAPIKeyByValue 只用于 Key 自助登录：要求 Key 仍在拉取的 CPA 清单里，只经推送出现的 Key 不能登录。

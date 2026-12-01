@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	rankinghttpapi "cpa-usage-keeper/internal/ranking/httpapi"
 	"io"
 	"io/fs"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"cpa-usage-keeper/internal/logging"
 	"cpa-usage-keeper/internal/poller"
 	"cpa-usage-keeper/internal/quota"
+	rankinghttpapi "cpa-usage-keeper/internal/ranking/httpapi"
 	"cpa-usage-keeper/internal/service"
 	"cpa-usage-keeper/internal/updatecheck"
 	"cpa-usage-keeper/internal/version"
@@ -54,20 +54,23 @@ type StatusRouteConfig struct {
 }
 
 type OptionalProviders struct {
-	Ingest             *ingest.Receiver
-	CostReadGate       *service.CostReadGate
-	UsageIdentity      service.UsageIdentityProvider
-	ErrorEvents        service.ErrorEventProvider
-	Quota              QuotaProvider
-	CPAAPIKeys         service.CPAAPIKeyProvider
-	Credentials        service.CredentialsManagementProvider
-	CredentialStatus   service.CredentialStatusProvider
-	CredentialPriority service.CredentialPriorityProvider
-	RequestLogs        service.RequestLogProvider
-	APIKeyTimeUsage    service.APIKeyTimeUsageProvider
-	WorkHours          WorkHoursProvider
-	LocalRanking       rankinghttpapi.LocalProvider
-	Status             StatusRouteConfig
+	Ingest                 *ingest.Receiver
+	CostReadGate           *service.CostReadGate
+	UsageIdentity          service.UsageIdentityProvider
+	ErrorEvents            service.ErrorEventProvider
+	Quota                  QuotaProvider
+	CPAAPIKeys             service.CPAAPIKeyProvider
+	Credentials            service.CredentialsManagementProvider
+	CredentialStatus       service.CredentialStatusProvider
+	CredentialPriority     service.CredentialPriorityProvider
+	RequestLogs            service.RequestLogProvider
+	APIKeyTimeUsage        service.APIKeyTimeUsageProvider
+	WorkHours              WorkHoursProvider
+	LocalRanking           rankinghttpapi.LocalProvider
+	UsageEventsLive        *service.UsageEventsNotifier
+	UsageEventsLiveContext context.Context
+	Models                 service.ModelsFetcher
+	Status                 StatusRouteConfig
 }
 
 // newRouterEngine 为启动外壳和完整业务路由装配相同的可信代理与异常恢复设置。
@@ -115,6 +118,8 @@ func NewRouter(
 
 	var usageIdentityProvider service.UsageIdentityProvider
 	var costReadGate *service.CostReadGate
+	var usageEventsLive *service.UsageEventsNotifier
+	var usageEventsLiveContext context.Context
 	var errorEventProvider service.ErrorEventProvider
 	var quotaProvider QuotaProvider
 	var cpaAPIKeyProvider service.CPAAPIKeyProvider
@@ -125,10 +130,13 @@ func NewRouter(
 	var apiKeyTimeUsageProvider service.APIKeyTimeUsageProvider
 	var workHoursProvider WorkHoursProvider
 	var localRankingProvider rankinghttpapi.LocalProvider
+	var modelsProvider service.ModelsFetcher
 	var statusConfig StatusRouteConfig
 	if len(optionalProviders) > 0 {
 		usageIdentityProvider = optionalProviders[0].UsageIdentity
 		costReadGate = optionalProviders[0].CostReadGate
+		usageEventsLive = optionalProviders[0].UsageEventsLive
+		usageEventsLiveContext = optionalProviders[0].UsageEventsLiveContext
 		errorEventProvider = optionalProviders[0].ErrorEvents
 		quotaProvider = optionalProviders[0].Quota
 		cpaAPIKeyProvider = optionalProviders[0].CPAAPIKeys
@@ -139,6 +147,7 @@ func NewRouter(
 		apiKeyTimeUsageProvider = optionalProviders[0].APIKeyTimeUsage
 		workHoursProvider = optionalProviders[0].WorkHours
 		localRankingProvider = optionalProviders[0].LocalRanking
+		modelsProvider = optionalProviders[0].Models
 		statusConfig = optionalProviders[0].Status
 	}
 	authHandler.setCPAAPIKeyProvider(cpaAPIKeyProvider)
@@ -171,8 +180,10 @@ func NewRouter(
 	if len(optionalProviders) > 0 && optionalProviders[0].Ingest != nil {
 		pushSources = optionalProviders[0].Ingest.Sources()
 	}
-	registerUsageEventsRoute(adminProtected, usageProvider, usageIdentityProvider, cpaAPIKeyProvider, requestLogProvider, requestLogDownloadTokens, statusConfig.CPARequestLogAccessEnabled, pushSources)
+	registerUsageEventsRoute(adminProtected, usageProvider, usageIdentityProvider, cpaAPIKeyProvider, requestLogProvider, requestLogDownloadTokens, statusConfig.CPARequestLogAccessEnabled, pushSources, usageEventsLive != nil)
+	registerUsageEventsLiveRoute(adminProtected, usageProvider, usageIdentityProvider, cpaAPIKeyProvider, usageEventsLive, costReadGate, authHandler, usageEventsLiveContext, pushSources)
 	if statusConfig.IngestMode != "push" {
+		registerModelsRoutes(adminProtected, modelsProvider)
 		registerUsageIdentityRoutes(adminProtected, usageIdentityProvider)
 		registerErrorEventRoutes(adminProtected, errorEventProvider)
 		registerCredentialManagementRoutes(adminProtected, credentialsProvider)
