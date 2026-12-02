@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { IconCheck, IconCopy, IconKey } from '@/components/ui/icons';
 import {
@@ -248,9 +249,11 @@ export function PushIngestSettingsCard({ ingestStatus, refreshToken = 0, onAuthR
               <form className={styles.createRow} onSubmit={create}>
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor={`${fieldId}-name`}>{text('new_source_name')}</label>
-                  <input
+                  <Input
                     id={`${fieldId}-name`}
-                    className="input"
+                    size="lg"
+                    variant="subtle"
+                    className={styles.nameInput}
                     value={newName}
                     maxLength={MAX_NAME_LENGTH}
                     placeholder={text('new_source_placeholder')}
@@ -280,8 +283,9 @@ export function PushIngestSettingsCard({ ingestStatus, refreshToken = 0, onAuthR
                       <div className={styles.sourceMain}>
                         {editing?.id === source.id
                           ? (
-                            <input
-                              className="input"
+                            <Input
+                              size="lg"
+                              variant="subtle"
                               value={editing.name}
                               maxLength={MAX_NAME_LENGTH}
                               aria-label={text('new_source_name')}

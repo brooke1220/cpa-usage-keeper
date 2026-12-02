@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { IconButton } from '@/components/ui/IconButton';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { PortalTooltip, usePortalTooltip } from '@/components/ui/PortalTooltip';
@@ -13,7 +14,7 @@ import { useScrollBoundaryContainment } from '@/hooks/useScrollBoundaryContainme
 import type { CpaApiKeySettingsItem } from '@/lib/types';
 import { CPA_API_KEY_NAMES_EXPORT_SCRIPT, type CPAApiKeyAliasImport } from '@/lib/cpaApiKeyNames';
 import { CPAApiKeyNamesImportModal } from './CPAApiKeyNamesImportModal';
-import styles from '@/pages/UsagePage.module.scss';
+import styles from './ApiKeySettingsCard.module.scss';
 
 type ClipboardWriter = Pick<Clipboard, 'writeText'>;
 type CopyTextArea = {
@@ -144,9 +145,9 @@ function ApiKeyAliasModal({ item, displayName, onSaveAlias, onClose }: {
         <Button variant="secondary" disabled={saving} onClick={onClose}>{t('common.cancel')}</Button>
         <Button loading={saving} disabled={!dirty || saving} onClick={() => void save()}>{t('common.save')}</Button>
       </>}>
-      <form {...enterSave} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <form {...enterSave} className={styles.apiKeyAliasModalForm} onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <p className={styles.apiKeyAliasModalName}>{displayName}</p>
-        <Input label={t('usage_stats.api_key_settings_alias')} value={alias} maxLength={128} disabled={saving}
+        <Input label={t('usage_stats.api_key_settings_alias')} variant="subtle" value={alias} maxLength={128} disabled={saving}
           onChange={(event) => setAlias(event.target.value)} />
         {error && <p className="error-box" role="alert">{error}</p>}
       </form>
@@ -176,14 +177,15 @@ function ApiKeyIdentityCard({ item, saving, copied, onCopy, onSaveAlias, renderS
       <div className={styles.apiKeySettingsHeader}>
         <span className={`${styles.sessionSettingsSource} ${plugin ? styles.apiKeySettingsPluginBadge : styles.sessionSettingsSourceStandard}`}>{t(plugin ? 'usage_stats.api_key_settings_plugin' : 'usage_stats.api_key_settings_native')}</span>
         {!plugin && <div className={styles.apiKeySettingsKeyActions}>
-          <button type="button" className={styles.apiKeySettingsCopyIconButton} aria-label={toggleLabel} aria-pressed={revealed}
+          <IconButton size="xs" variant="ghost" ariaLabel={toggleLabel} aria-pressed={revealed}
             onClick={() => setRevealed((current) => !current)}>
             {revealed ? <IconEye size={14} /> : <IconEyeOff size={14} />}
-          </button>
-          <button type="button" className={`${styles.apiKeySettingsCopyIconButton} ${copied ? styles.apiKeySettingsCopyIconButtonCopied : ''}`.trim()}
-            onClick={() => void onCopy(item)} disabled={!item.apiKey} aria-label={copyLabel}>
+          </IconButton>
+          <IconButton size="xs" variant="ghost"
+            className={copied ? styles.apiKeySettingsCopyIconButtonCopied : undefined}
+            onClick={() => void onCopy(item)} disabled={!item.apiKey} ariaLabel={copyLabel}>
             {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-          </button>
+          </IconButton>
         </div>}
       </div>
       <div className={styles.apiKeySettingsName}>

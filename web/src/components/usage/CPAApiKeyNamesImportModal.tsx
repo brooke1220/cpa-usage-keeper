@@ -14,7 +14,7 @@ import {
   type CPAApiKeyNameSource,
 } from '@/lib/cpaApiKeyNames';
 import type { CpaApiKeySettingsItem } from '@/lib/types';
-import styles from '@/pages/UsagePage.module.scss';
+import styles from './CPAApiKeyNamesImportModal.module.scss';
 
 interface Props {
   apiKeys: CpaApiKeySettingsItem[];
@@ -108,13 +108,13 @@ export function CPAApiKeyNamesImportModal({ apiKeys, cpaURL, onClose, onCopyScri
         <p className={styles.hint} data-console-warning>{t('usage_stats.api_key_names_import_console_warning')}</p>
         <label className={styles.apiKeyNamesImportField}>
           <span>{t('usage_stats.api_key_names_export_script')}</span>
-          <textarea className={`input ${styles.apiKeyNamesImportCode}`} readOnly value={CPA_API_KEY_NAMES_EXPORT_SCRIPT} rows={8} spellCheck={false} />
+          <textarea className={styles.apiKeyNamesImportCode} readOnly value={CPA_API_KEY_NAMES_EXPORT_SCRIPT} rows={8} spellCheck={false} />
         </label>
         <Button variant="secondary" size="sm" onClick={() => void handleCopyScript()}>{t('usage_stats.api_key_names_copy_script')}</Button>
         <label className={styles.apiKeyNamesImportField}>
           <span>{t('usage_stats.api_key_names_import_data')}</span>
           <textarea
-            className="input" value={text} onChange={(event) => setText(event.target.value)}
+            value={text} onChange={(event) => setText(event.target.value)}
             rows={5} maxLength={1 << 20} spellCheck={false} disabled={importing}
           />
         </label>

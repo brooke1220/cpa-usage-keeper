@@ -133,12 +133,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 12px;
+}
 
-  :global(.input) {
-    min-width: 0;
-    min-height: 44px;
-    background: var(--bg-secondary);
-  }
+.nameInput {
+  min-height: 44px;
 }
 
 .createButton:global(.btn) {
@@ -398,7 +396,7 @@
   }
 
   .copyButton:global(.btn) { min-height: 44px; }
-  .createRow :global(.input) { font-size: 16px; }
+  .nameInput { font-size: 16px; }
   .switch { min-height: 44px; }
 }
 
