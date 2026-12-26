@@ -27,15 +27,15 @@ func loadUsageEventResolver(c *gin.Context, local service.UsageIdentityProvider,
 	return withPushedUsageNames(c.Request.Context(), resolver, sources, pushed)
 }
 
-// loadUsageEventPageResolver 只为当前页出现的推送凭据查名称；整页都是本机事件时不读推送目录。
+// loadUsageEventPageResolver 只为当前页出现的推送凭据查名称；本机来源保留已删除身份的历史显示名。
 func loadUsageEventPageResolver(ctx context.Context, local service.UsageIdentityProvider, sources *ingest.Sources, rows []servicedto.UsageEventRecord) (usageIdentityResolver, error) {
 	var resolver usageIdentityResolver
 	if local != nil {
-		identities, err := local.ListActiveUsageIdentities(ctx)
+		identities, err := local.ListUsageIdentities(ctx)
 		if err != nil {
 			return resolver, err
 		}
-		resolver = newUsageIdentityResolver(identities)
+		resolver = newUsageIdentityResolverIncludingDeleted(identities)
 	}
 	if sources == nil {
 		return resolver, nil
@@ -62,11 +62,14 @@ func loadUsageEventPageResolver(ctx context.Context, local service.UsageIdentity
 }
 
 func loadLocalUsageEventResolver(c *gin.Context, local service.UsageIdentityProvider) (usageIdentityResolver, error) {
-	identities, err := loadUsageResolutionData(c, local)
+	if local == nil {
+		return usageIdentityResolver{}, nil
+	}
+	identities, err := local.ListUsageIdentities(c.Request.Context())
 	if err != nil {
 		return usageIdentityResolver{}, err
 	}
-	return newUsageIdentityResolver(identities), nil
+	return newUsageIdentityResolverIncludingDeleted(identities), nil
 }
 
 // withPushedUsageNames 附加 CPA 名称和远端凭据名称；push_sources 每台 CPA 一行，整表读取。

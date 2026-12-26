@@ -2,7 +2,7 @@ import React from 'react';
 import '@/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ApiKeySettingsCard, copyApiKeyToClipboard, getApiKeySettingsVisibleKey } from '../ApiKeySettingsCard';
+import { ApiKeySettingsCard, copyApiKeyToClipboard } from '../ApiKeySettingsCard';
 import type { CpaApiKeySettingsItem } from '@/lib/types';
 
 const apiKeys: CpaApiKeySettingsItem[] = [
@@ -35,14 +35,17 @@ describe('ApiKeySettingsCard', () => {
     expect(html).toContain('aria-label="Show API key"');
     expect(countOccurrences(html, 'aria-label="Copy"')).toBe(2);
     expect(html).not.toContain('title="sk-*********123456"');
-    expect(html).not.toContain('<input');
+    expect(html).toContain('type="search"');
     expect(html).not.toContain('9007199254740993');
     expect(html).not.toContain('Local ID');
   });
 
-  it('uses each native card reveal state to choose masked or raw keys', () => {
-    expect(getApiKeySettingsVisibleKey(apiKeys[0], false)).toBe('sk-*********123456');
-    expect(getApiKeySettingsVisibleKey(apiKeys[0], true)).toBe('sk-alpha123456');
+  it('uses credential counts and a short permissions action for native keys', () => {
+    const html = renderCard({ apiKeys: apiKeys.map((key, index) => ({ ...key, credentialCount: index + 1 })) });
+    expect(html).toContain('Visible credentials');
+    expect(html).toContain('1 credential</strong>');
+    expect(html).toContain('2 credentials</strong>');
+    expect(countOccurrences(html, 'Permissions')).toBe(2);
   });
 
   it('renders third-party aliases and safe source text with only the shared edit action', () => {
@@ -57,8 +60,8 @@ describe('ApiKeySettingsCard', () => {
     expect(html).not.toContain('plugin:external-plugin');
     expect(html).not.toContain('aria-label="Copy"');
     expect(html).not.toContain('aria-label="Show API key"');
-    expect(html).not.toContain('Last synced');
-    expect(html).not.toContain('<input');
+    expect(html).not.toContain('<time');
+    expect(html).not.toContain('type="text"');
   });
 
   it('copies the raw key value', async () => {

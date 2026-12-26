@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { UsageIdentityTypeCount } from '@/lib/types'
 import { buildCredentialProviderFilterOptions, credentialProviderFilterTypes } from '../credentialProviderFilters'
 describe('credentialProviderFilters', () => {
+  it('counts Zen Free credentials without grouping unrelated OpenCode types', () => {
+    const options = buildCredentialProviderFilterOptions('credentials', [
+      { type: 'opencode-zen-free', count: 2 }, { type: 'opencode', count: 1 },
+    ])
+    expect(options.map(({ key, count }) => [key, count])).toEqual([['all', 3], ['opencode-zen-free', 2]])
+    expect(credentialProviderFilterTypes('credentials', 'opencode-zen-free')).toEqual(['opencode-zen-free'])
+  })
+
   // 未知类型计入 All；Gemini 合并兼容 type。
   it('keeps CPA built-in Credentials filters and Gemini CLI compatibility', () => {
     const counts: UsageIdentityTypeCount[] = [
@@ -57,15 +65,15 @@ describe('credentialProviderFilters', () => {
       { type: 'future-provider', count: 7 },
     ]
     const options = buildCredentialProviderFilterOptions('ai-provider', counts)
-    expect(options.map((option) => [option.key, option.count, option.labelKey])).toEqual([
-      ['all', 43, 'usage_stats.credentials_filter_all'],
-      ['codex', 6, 'usage_stats.credentials_filter_codex'],
-      ['xai', 4, 'usage_stats.credentials_filter_xai'],
-      ['gemini', 9, 'usage_stats.credentials_filter_gemini'],
-      ['claude', 1, 'usage_stats.credentials_filter_claude'],
-      ['vertex', 3, 'usage_stats.credentials_filter_vertex'],
-      ['meta', 8, 'usage_stats.credentials_filter_meta'],
-      ['openai', 5, 'usage_stats.credentials_filter_openai'],
+    expect(options.map((option) => [option.key, option.count, option.brand?.id])).toEqual([
+      ['all', 43, undefined],
+      ['codex', 6, 'codex'],
+      ['xai', 4, 'xai'],
+      ['gemini', 9, 'gemini'],
+      ['claude', 1, 'claude'],
+      ['vertex', 3, 'vertex'],
+      ['meta', 8, 'meta'],
+      ['openai', 5, 'openai'],
     ])
     expect(credentialProviderFilterTypes('ai-provider', 'gemini')).toEqual(['gemini', 'gemini-cli', 'gemini-interactions'])
     expect(credentialProviderFilterTypes('ai-provider', 'xai')).toEqual(['xai'])

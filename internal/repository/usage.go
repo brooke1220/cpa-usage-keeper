@@ -19,6 +19,9 @@ import (
 // usageEventProjectionColumns 限制 usage_events 查询列，避免 Overview 和列表页把 RawJSON 等大字段读入内存。
 const usageEventProjectionColumns = "id, api_group_key, provider, auth_type, request_id, client_ip, x_forwarded_for, user_agent, model, model_alias, response_model, reasoning_effort, service_tier, effective_service_tier, response_service_tier, executor_type, endpoint, timestamp, source, source_id, auth_index, failed, status_code, stream, latency_ms, ttft_ms, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_available"
 
+// usageEventExportProjectionColumns 仅在导出流补齐追踪字段和缓存写入分桶，列表与实时查询保持窄列投影。
+const usageEventExportProjectionColumns = usageEventProjectionColumns + ", execution_id, session_id, parent_session_id, cache_creation_short_tokens, cache_creation_long_tokens"
+
 // usageOverviewBoundaryEventProjectionColumns 只包含非 Custom Overview 边界卡片计算需要的字段。
 const usageOverviewBoundaryEventProjectionColumns = "id, api_group_key, model, model_alias, timestamp, failed, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_usd, cost_available"
 
@@ -32,6 +35,9 @@ type usageEventProjection struct {
 	Provider             string
 	AuthType             string
 	RequestID            string
+	ExecutionID          *string `gorm:"column:execution_id"`
+	SessionID            string  `gorm:"column:session_id"`
+	ParentSessionID      *string `gorm:"column:parent_session_id"`
 	ClientIP             *string
 	XForwardedFor        *string
 	UserAgent            *string
@@ -63,6 +69,9 @@ type usageEventProjection struct {
 	// 保留 SQL NULL，读取时拒绝未完成费用，不能把它当作零价。
 	CostUSD       *float64
 	CostAvailable *bool
+
+	CacheCreationShortTokens *int64
+	CacheCreationLongTokens  *int64
 }
 
 // ListUsageEventsWithFilter 保留请求时间、身份、结果及 cursor 筛选，按页返回已存费用和可用性。
@@ -144,7 +153,7 @@ func StreamUsageEventsWithFilter(db *gorm.DB, filter dto.UsageQueryFilter, emit 
 		return fmt.Errorf("database is nil")
 	}
 	query := applyUsageEventListQuery(db.Model(&entities.UsageEvent{}), filter)
-	query = query.Select(usageEventProjectionColumns).Order("timestamp DESC, id DESC")
+	query = query.Select(usageEventExportProjectionColumns).Order("timestamp DESC, id DESC")
 	return streamUsageEventRecordsForQuery(db, query, emit, pricingSnapshot)
 }
 
@@ -249,43 +258,31 @@ func streamUsageEventRecordsForQuery(db *gorm.DB, query *gorm.DB, emit func(dto.
 func usageEventProjectionToRecord(event usageEventProjection) dto.UsageEventRecord {
 	// 对前端展示字段统一 trim，避免历史脏数据影响筛选和展示一致性。
 	return dto.UsageEventRecord{
-		ID:          event.ID,
-		Timestamp:   timeutil.NormalizeStorageTime(event.Timestamp),
-		APIGroupKey: strings.TrimSpace(event.APIGroupKey),
-		Model:       strings.TrimSpace(event.Model),
+		ID: event.ID, Timestamp: timeutil.NormalizeStorageTime(event.Timestamp),
+		APIGroupKey: strings.TrimSpace(event.APIGroupKey), Model: strings.TrimSpace(event.Model),
 		ModelAlias: func() string {
 			if event.ModelAlias == nil {
 				return ""
 			}
 			return strings.TrimSpace(*event.ModelAlias)
 		}(),
-		ResponseModel:        strings.TrimSpace(event.ResponseModel),
-		ReasoningEffort:      strings.TrimSpace(event.ReasoningEffort),
-		ServiceTier:          strings.TrimSpace(event.ServiceTier),
-		EffectiveServiceTier: strings.TrimSpace(event.EffectiveServiceTier),
-		ResponseServiceTier:  strings.TrimSpace(event.ResponseServiceTier),
-		ClientIP:             event.ClientIP,
-		XForwardedFor:        event.XForwardedFor,
-		UserAgent:            event.UserAgent,
-		ExecutorType:         strings.TrimSpace(event.ExecutorType),
-		Endpoint:             strings.TrimSpace(event.Endpoint),
-		AuthType:             strings.TrimSpace(event.AuthType),
-		RequestID:            strings.TrimSpace(event.RequestID),
-		Provider:             strings.TrimSpace(event.Provider),
-		Source:               strings.TrimSpace(event.Source),
-		SourceID:             strings.TrimSpace(event.SourceID),
-		AuthIndex:            strings.TrimSpace(event.AuthIndex),
-		Failed:               event.Failed,
-		StatusCode:           event.StatusCode,
-		Stream:               event.Stream,
-		LatencyMS:            event.LatencyMS,
-		TTFTMS:               event.TTFTMS,
-		InputTokens:          event.InputTokens,
-		OutputTokens:         event.OutputTokens,
-		ReasoningTokens:      event.ReasoningTokens,
-		CacheReadTokens:      event.CacheReadTokens,
-		CacheCreationTokens:  event.CacheCreationTokens,
-		TotalTokens:          event.TotalTokens,
+		ResponseModel: strings.TrimSpace(event.ResponseModel), ReasoningEffort: strings.TrimSpace(event.ReasoningEffort),
+		ServiceTier: strings.TrimSpace(event.ServiceTier), EffectiveServiceTier: strings.TrimSpace(event.EffectiveServiceTier),
+		ResponseServiceTier: strings.TrimSpace(event.ResponseServiceTier), ClientIP: event.ClientIP, XForwardedFor: event.XForwardedFor,
+		UserAgent: event.UserAgent, ExecutorType: strings.TrimSpace(event.ExecutorType), Endpoint: strings.TrimSpace(event.Endpoint),
+		AuthType: strings.TrimSpace(event.AuthType), RequestID: strings.TrimSpace(event.RequestID),
+		ExecutionID: func() string {
+			if event.ExecutionID == nil {
+				return ""
+			}
+			return strings.TrimSpace(*event.ExecutionID)
+		}(),
+		SessionID: strings.TrimSpace(event.SessionID), ParentSessionID: trimOptionalString(event.ParentSessionID),
+		Provider: strings.TrimSpace(event.Provider), Source: strings.TrimSpace(event.Source), SourceID: strings.TrimSpace(event.SourceID),
+		AuthIndex: strings.TrimSpace(event.AuthIndex), Failed: event.Failed, StatusCode: event.StatusCode, Stream: event.Stream,
+		LatencyMS: event.LatencyMS, TTFTMS: event.TTFTMS, InputTokens: event.InputTokens, OutputTokens: event.OutputTokens,
+		ReasoningTokens: event.ReasoningTokens, CacheReadTokens: event.CacheReadTokens, CacheCreationTokens: event.CacheCreationTokens,
+		TotalTokens: event.TotalTokens, CacheCreationShortTokens: event.CacheCreationShortTokens, CacheCreationLongTokens: event.CacheCreationLongTokens,
 	}
 }
 
@@ -293,35 +290,42 @@ func usageEventProjectionToRecord(event usageEventProjection) dto.UsageEventReco
 func usageEventProjectionToEntity(event usageEventProjection) entities.UsageEvent {
 	// 这里不 trim 原始维度，后续聚合入口会按各自语义统一 normalize。
 	return entities.UsageEvent{
-		ID:                   event.ID,
-		APIGroupKey:          event.APIGroupKey,
-		Provider:             event.Provider,
-		AuthType:             event.AuthType,
-		Model:                event.Model,
-		ModelAlias:           event.ModelAlias,
-		ReasoningEffort:      event.ReasoningEffort,
-		ServiceTier:          event.ServiceTier,
-		EffectiveServiceTier: event.EffectiveServiceTier,
-		ResponseServiceTier:  event.ResponseServiceTier,
-		ExecutorType:         event.ExecutorType,
-		Endpoint:             event.Endpoint,
-		Timestamp:            event.Timestamp,
-		Source:               event.Source,
-		AuthIndex:            event.AuthIndex,
-		Failed:               event.Failed,
-		StatusCode:           event.StatusCode,
-		Generate:             event.Generate,
-		Stream:               event.Stream,
-		LatencyMS:            event.LatencyMS,
-		TTFTMS:               event.TTFTMS,
-		InputTokens:          event.InputTokens,
-		OutputTokens:         event.OutputTokens,
-		ReasoningTokens:      event.ReasoningTokens,
-		CacheReadTokens:      event.CacheReadTokens,
-		CacheCreationTokens:  event.CacheCreationTokens,
-		TotalTokens:          event.TotalTokens,
-		CostUSD:              event.CostUSD,
-		CostAvailable:        event.CostAvailable,
+		ID:                       event.ID,
+		APIGroupKey:              event.APIGroupKey,
+		Provider:                 event.Provider,
+		AuthType:                 event.AuthType,
+		Model:                    event.Model,
+		ModelAlias:               event.ModelAlias,
+		ReasoningEffort:          event.ReasoningEffort,
+		ServiceTier:              event.ServiceTier,
+		EffectiveServiceTier:     event.EffectiveServiceTier,
+		ResponseServiceTier:      event.ResponseServiceTier,
+		ExecutorType:             event.ExecutorType,
+		Endpoint:                 event.Endpoint,
+		RequestID:                event.RequestID,
+		ExecutionID:              event.ExecutionID,
+		SessionID:                event.SessionID,
+		ParentSessionID:          event.ParentSessionID,
+		Timestamp:                event.Timestamp,
+		Source:                   event.Source,
+		SourceID:                 event.SourceID,
+		AuthIndex:                event.AuthIndex,
+		Failed:                   event.Failed,
+		StatusCode:               event.StatusCode,
+		Generate:                 event.Generate,
+		Stream:                   event.Stream,
+		LatencyMS:                event.LatencyMS,
+		TTFTMS:                   event.TTFTMS,
+		InputTokens:              event.InputTokens,
+		OutputTokens:             event.OutputTokens,
+		ReasoningTokens:          event.ReasoningTokens,
+		CacheReadTokens:          event.CacheReadTokens,
+		CacheCreationTokens:      event.CacheCreationTokens,
+		TotalTokens:              event.TotalTokens,
+		CostUSD:                  event.CostUSD,
+		CostAvailable:            event.CostAvailable,
+		CacheCreationShortTokens: event.CacheCreationShortTokens,
+		CacheCreationLongTokens:  event.CacheCreationLongTokens,
 	}
 }
 
@@ -499,9 +503,10 @@ type analysisModelUsageKey struct {
 const analysisIdentityLookupBatchSize = 900
 
 type analysisIdentityInfo struct {
-	identity string
-	label    string
-	authType entities.UsageIdentityAuthType
+	identity   string
+	label      string
+	sourceType string
+	authType   entities.UsageIdentityAuthType
 }
 
 type analysisIdentityLookup map[entities.UsageIdentityAuthType]map[string]analysisIdentityInfo
@@ -546,7 +551,9 @@ func loadAnalysisIdentityLookup(db *gorm.DB, authIndexes []string) (analysisIden
 		}
 		for _, identity := range identities {
 			label := helper.UsageIdentityDisplayName(identity)
-			lookup[identity.AuthType][identity.Identity] = analysisIdentityInfo{identity: identity.Identity, label: label, authType: identity.AuthType}
+			lookup[identity.AuthType][identity.Identity] = analysisIdentityInfo{
+				identity: identity.Identity, label: label, sourceType: identity.Type, authType: identity.AuthType,
+			}
 		}
 	}
 	return lookup, nil

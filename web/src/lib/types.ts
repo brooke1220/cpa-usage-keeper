@@ -1,6 +1,7 @@
 export type AuthRole = 'admin' | 'api_key_viewer'
 
 export interface AuthSessionAPIKeySummary {
+  has_credentials?: boolean
   id?: string
   display_key: string
   alias?: string
@@ -257,6 +258,7 @@ export interface UsageComparisonItem {
   token_series?: number[]
   key: string
   label: string
+  source_type?: string
   requests: number
   failures: number
   input_tokens: number
@@ -325,10 +327,61 @@ export interface UsageEvent {
   client_ip?: string | null
   x_forwarded_for?: string | null
   user_agent?: string | null
+  client?: UsageSession['client']
   tokens: UsageEventTokens
   cost_usd?: number
   cost_available?: boolean
   pricing_style?: PricingStyle
+}
+
+export interface UsageSessionSource {
+  id: string
+  source: string
+  source_type: string
+  total_tokens: number
+  record_count: number
+}
+
+export interface UsageSessionModel {
+  model: string
+  model_alias?: string
+  total_tokens: number
+  record_count: number
+}
+
+export interface UsageSessionHealthBucket {
+  success: number
+  failure: number
+}
+
+export interface UsageSession {
+  id: string
+  root_session_id: string
+  first_activity?: string
+  last_activity: string
+  api_key: string
+  client: { id: string; name: string } | null
+  subagent_count?: number
+  total_count: number
+  success_count: number
+  failed_count: number
+  health_buckets?: UsageSessionHealthBucket[]
+  latency_avg_ms: number | null
+  ttft_avg_ms: number | null
+  tokens: UsageEventTokens
+  cache_read_rate: number | null
+  known_cost_usd: number
+  unpriced_count: number
+  sources: UsageSessionSource[]
+  models: UsageSessionModel[]
+}
+
+export interface UsageSessionsResponse {
+  sessions: UsageSession[]
+  total_count: number
+  has_more: boolean
+  next_cursor?: string
+  data_time: string
 }
 
 export interface UsageSourceFilterOption {
@@ -410,6 +463,30 @@ export interface UsageEventSourceFilterOptionsResponse {
   sources: UsageSourceFilterOption[]
 }
 
+export type UsageEventImportSkipReason =
+  | 'missing_required'
+  | 'invalid_time'
+  | 'future_time'
+  | 'invalid_tokens'
+  | 'invalid_field'
+  | 'duplicate'
+
+// 被跳过的文件行，行号与表格软件中看到的一致。
+export interface UsageEventImportSkippedRow {
+  row: number
+  reason: UsageEventImportSkipReason
+}
+
+export interface UsageEventsImportResponse {
+  total_rows: number
+  imported_count: number
+  skipped_count: number
+  // 按行号升序最多列出前 100 行，其余只计入 skipped_count。
+  skipped_rows: UsageEventImportSkippedRow[]
+  // 已有部分记录写入后，后续写入失败；重新导入同一文件时已写入记录会按重复跳过。
+  incomplete?: boolean
+}
+
 export type UsageIdentityAuthType = 1 | 2
 
 export type UsageIdentityModelsRange = 'today' | '7d' | '30d'
@@ -480,6 +557,43 @@ export interface UsageIdentityPeriodStats {
   total_tokens: number
 }
 
+export type UsageSubscriptionBillingInterval = 'day' | 'month' | 'year'
+export type UsageSubscriptionRenewedBy = 'manual' | 'auto'
+
+// 认证文件在 Keeper 本地维护的订阅计费信息；本期开始和提醒时间点由后端按项目时区派生。
+export interface UsageSubscriptionBilling {
+  auto_renew: boolean
+  interval: UsageSubscriptionBillingInterval
+  interval_count: number
+  current_period_start: string
+  current_period_end: string
+  remind_at: string
+  urgent_at: string
+  last_renewed_at: string | null
+  last_renewed_by: UsageSubscriptionRenewedBy | null
+}
+
+// 编辑弹框提交的完整设置；到期时间是项目时区墙钟时间 `YYYY-MM-DD HH:mm:ss`，由后端按项目时区解析。
+export interface UsageSubscriptionBillingInput {
+  auto_renew: boolean
+  interval: UsageSubscriptionBillingInterval
+  interval_count: number
+  current_period_end: string
+}
+
+// 续订前状态，撤销时原样提交给后端做条件恢复。
+export interface UsageSubscriptionBillingSnapshot {
+  current_period_end: string
+  anchor_day: number
+  last_renewed_at: string | null
+  last_renewed_by: UsageSubscriptionRenewedBy | null
+}
+
+export interface UsageSubscriptionBillingRenewResponse {
+  identity: UsageIdentity
+  undo: UsageSubscriptionBillingSnapshot
+}
+
 export interface UsageIdentity {
   id: string
   name: string
@@ -496,12 +610,15 @@ export interface UsageIdentity {
   priority?: number
   disabled: boolean
   note?: string
+  plugin_quota_supported?: boolean
+  quota_refresh_supported?: boolean
   siwc_bind_supported?: boolean | null
   siwc_bound?: boolean | null
   use_siwc?: boolean | null
   siwc_status?: string | null
   siwc_expires_at?: string | null
   subscription?: UsageSubscriptionInfo
+  subscription_billing?: UsageSubscriptionBilling | null
   active_start?: string
   active_until?: string
   total_requests: number
@@ -512,7 +629,7 @@ export interface UsageIdentity {
 	reasoning_tokens: number
 	cache_read_tokens: number
 	total_tokens: number
-  last_aggregated_usage_event_id: string
+  last_aggregated_usage_event_id?: string
   first_used_at?: string
   last_used_at?: string
   stats_updated_at?: string
@@ -534,6 +651,10 @@ export interface UsageIdentityTypeCount {
   count: number
 }
 
+export interface KeyCredentialsPageResponse extends UsageIdentitiesPageResponse, CredentialPermissions {
+  timezone: string
+}
+
 export interface UsageIdentitiesPageResponse {
   identities: UsageIdentity[]
   total_count: number
@@ -550,6 +671,8 @@ export interface UsageQuotaWindow {
 }
 
 export interface UsageQuotaRow {
+  displayLimit?: string
+  expiresAt?: string
   usageBreakdown?: { product: string; usedPercent?: number }[]
   key: string
   label?: string
@@ -618,6 +741,10 @@ export interface UsageQuotaUpstreamResponse {
   header?: Record<string, string[]>
   body: string
 }
+
+export type UsageQuotaResetSelection =
+  | { creditId: string }
+  | { grantId: string; organizationId: string }
 
 export interface UsageQuotaResetResponse {
   authIndex: string
@@ -696,9 +823,18 @@ export interface CodexQuotaHistoryTransition {
   cost_per_point_available: boolean
 }
 
+// plan 是生效值，automatic 保留原始快照。自动识别为混合时，只有人工指定才能给出有效套餐。
+export interface QuotaCyclePlan {
+  plan: string | null
+  automatic: string | null
+  overridden: boolean
+  mixed: boolean
+}
+
 // CodexQuotaHistoryCycle 同时提供周期真实边界、Keeper 观察边界、周期总量和效率区间。
 export interface CodexQuotaHistoryCycle {
   id: number
+  subscription_plan: QuotaCyclePlan
   status: 'current' | 'completed'
   window_seconds: number
   window_started_at: string
@@ -716,8 +852,10 @@ export interface CodexQuotaHistoryCycle {
   transitions: CodexQuotaHistoryTransition[]
 }
 
-// CodexQuotaHistoryResponse 一次请求驱动当前周期图表和包含进行中周期的最近三十天完整列表。
+// CodexQuotaHistoryResponse 一次请求驱动当前周期图表和包含进行中周期的最近 90 天完整列表。
 export interface CodexQuotaHistoryResponse {
+  provider: string
+  subscription_plan_options?: string[]
   generated_at: string
   range_start: string
   windows: CodexQuotaHistoryWindow[]
@@ -933,6 +1071,51 @@ export interface AnalysisResponse {
   model_efficiency: AnalysisModelEfficiencyItem[]
 }
 
+export interface SubscriptionQuotaCycleItem {
+  id: number
+  status: 'current' | 'completed' | string
+  effective_started_at: string
+  effective_ended_at: string
+  reset_at: string
+  used_percent: number | null
+  usage_ready: boolean
+  cost_stale: boolean
+  cost_incomplete: boolean
+  settled_points: number
+  tokens_per_point: number | null
+  cost_per_point_usd: number | null
+}
+
+export interface SubscriptionQuotaPoolItem {
+  group_key: string
+  group_label: string
+  usage_ready: boolean
+  cost_stale: boolean
+  cost_incomplete: boolean
+  settled_points: number
+  settled_tokens: number
+  settled_cost_usd: number
+  tokens_per_point: number | null
+  cost_per_point_usd: number | null
+  avg_used_percent: number | null
+  current_used_percent: number | null
+  cycles: SubscriptionQuotaCycleItem[]
+}
+
+export interface SubscriptionQuotaAccountItem {
+  identity_id: string
+  display_name: string
+  provider: string
+  subscription: UsageSubscriptionInfo
+  pools: SubscriptionQuotaPoolItem[]
+}
+
+export interface SubscriptionQuotaAnalysisResponse {
+  generated_at: string
+  timezone: string
+  items: SubscriptionQuotaAccountItem[]
+}
+
 export interface CpaApiKeyDisplayItem {
   sourceType: 'native' | 'plugin'
   accessProvider: string
@@ -943,8 +1126,24 @@ export interface CpaApiKeyDisplayItem {
   lastSyncedAt: string | null
 }
 
-export interface CpaApiKeySettingsItem extends CpaApiKeyDisplayItem {
+export interface CredentialPermissions {
+  canViewDetail: boolean
+  canRefreshQuota: boolean
+}
+
+export interface CredentialAccess extends CredentialPermissions {
+  identityIds: string[]
+}
+
+export interface CredentialAccessResponse {
+  access: CredentialAccess
+  options: { id: string; name: string; accountHash?: string; displayName: string; fileName: string | null; type: string; disabled: boolean }[]
+}
+
+export interface CpaApiKeySettingsItem extends CpaApiKeyDisplayItem, Partial<CredentialPermissions> {
   apiKey?: string
+  credentialCount?: number
+  credentialTypes?: string[]
 }
 
 export interface CpaApiKeyOption {
@@ -958,6 +1157,7 @@ export interface CpaApiKeysResponse {
 
 export interface CpaApiKeySettingsResponse {
   items: CpaApiKeySettingsItem[]
+  hideApiKeyPlaintext: boolean
 }
 
 export interface CpaApiKeyOptionsResponse {
@@ -972,12 +1172,15 @@ export interface HiddenCpaApiKeysResponse {
 
 export type PricingStyle = 'openai' | 'claude'
 
+export type PricingCacheWriteTier = 'short' | 'long'
+
 // 完整模型配置与后端保存合同一致；条件只携带当前 type 允许的字段。
 export interface PricingBasePrices {
   input: number
   output: number
   cache_read: number
   cache_write: number
+  cache_write_long?: number | null
 }
 
 export interface PricingConditionalMultiplier {
@@ -1010,6 +1213,7 @@ export interface ModelPricingConfig {
   model: string
   pricing_style: PricingStyle
   base_prices: PricingBasePrices
+  cache_write_default_tier?: PricingCacheWriteTier | null
   model_multiplier: number
   conditional_multipliers: PricingConditionalMultiplier[]
   branches: PricingPriceBranch[]
@@ -1089,6 +1293,7 @@ export interface PricingSyncFetchMatch {
   provider: string
   pricing_style: PricingStyle
   base_prices: PricingBasePrices
+  cache_write_unquoted?: boolean
 }
 
 export interface PricingSyncFetchResponse {
@@ -1102,6 +1307,7 @@ export interface PricingSyncApplyItem {
   model: string
   base_prices: PricingBasePrices
   pricing_style: PricingStyle
+  cache_write_unquoted?: boolean
 }
 
 export interface PricingSyncApplyRequest {

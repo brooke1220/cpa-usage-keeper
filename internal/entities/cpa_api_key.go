@@ -32,11 +32,13 @@ type CPAAPIKey struct {
 	// 拉取同步只改自己的标记，避免把推送带来的其他 CPA 的 Key 误删。
 	PullSeen bool `gorm:"not null;default:true"`
 	// PushSeen 表示至少收到过一条带这个 Key 的推送用量。
-	PushSeen     bool       `gorm:"not null;default:false"`
-	IsDeleted    bool       `gorm:"index:idx_cpa_api_keys_is_deleted"`
-	LastSyncedAt *time.Time `gorm:"serializer:storageTime"`
-	CreatedAt    time.Time  `gorm:"serializer:storageTime"`
-	UpdatedAt    time.Time  `gorm:"serializer:storageTime"`
+	PushSeen              bool       `gorm:"not null;default:false"`
+	CanViewIdentityDetail bool       `gorm:"not null;default:false"`
+	CanRefreshQuota       bool       `gorm:"not null;default:false"`
+	IsDeleted             bool       `gorm:"index:idx_cpa_api_keys_is_deleted"`
+	LastSyncedAt          *time.Time `gorm:"serializer:storageTime"`
+	CreatedAt             time.Time  `gorm:"serializer:storageTime"`
+	UpdatedAt             time.Time  `gorm:"serializer:storageTime"`
 }
 
 // CPAAPIKeyAlias identifies a local key without exposing its credential.

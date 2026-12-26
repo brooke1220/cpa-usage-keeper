@@ -1,12 +1,13 @@
 import { ChartLifecycleProvider, type ChartRefreshSignal } from '../charts/chartLifecycle';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import '@/lib/chartjs';
 import { Interaction, Tooltip } from 'chart.js';
 import type { Chart, ChartData, ChartOptions, InteractionItem, InteractionModeFunction, Plugin, ScriptableContext, TooltipModel, TooltipPositionerFunction } from 'chart.js';
 import { Bar, Doughnut, Scatter } from '../charts/UsageChart';
 import { ChartSurface } from '@/components/ui';
-import type { AnalysisCompositionItem, AnalysisCostSummary, AnalysisHeatmapCell, AnalysisLatencyDiagnostics, AnalysisModelEfficiencyItem, AnalysisModelUsagePayload, AnalysisResponse, AnalysisTokenUsageBucket } from '@/lib/types';
+import type { AnalysisCompositionItem, AnalysisCostSummary, AnalysisHeatmapCell, AnalysisLatencyDiagnostics, AnalysisModelEfficiencyItem, AnalysisModelUsagePayload, AnalysisResponse, AnalysisTokenUsageBucket, SubscriptionQuotaAnalysisResponse } from '@/lib/types';
 import { calculateDisplayInputTokens, calculateDisplayOutputTokens, formatCompactNumber, formatDurationMs, formatUsd } from '@/utils/usage';
 import { buildUsageChartTooltipStyle, getUsageChartTheme, toUsageChartGradientFill as toGradientFill, USAGE_CHART_TOKEN_COLORS as TOKEN_COLORS, type UsageChartGradientColor, type UsageChartTheme } from '@/utils/usage/chartConfig';
 import { createCompositionLabelsPlugin } from './compositionLabels';
@@ -18,6 +19,7 @@ import styles from './AnalysisPanel.module.scss';
 import { AnalysisModelSpeedCard } from '../model-speed/AnalysisModelSpeedCard';
 import type { ModelSpeedRefreshSignal } from '../model-speed/modelSpeedAnimation';
 import { LatencyScatterChart } from '../LatencyScatterChart';
+import { SubscriptionQuotaValueCard } from './SubscriptionQuotaValueCard';
 
 interface AnalysisPanelProps {
   analysis: AnalysisResponse | null;
@@ -25,6 +27,9 @@ interface AnalysisPanelProps {
   latencyDiagnostics?: AnalysisLatencyDiagnostics | null;
   latencyLoading?: boolean;
   latencyError?: string;
+  subscriptionQuotas?: SubscriptionQuotaAnalysisResponse | null;
+  subscriptionQuotasLoading?: boolean;
+  subscriptionQuotasError?: string;
   isDark: boolean;
   isMobile: boolean;
   compositionDimensions?: readonly AnalysisCompositionDimension[];
@@ -38,6 +43,7 @@ interface AnalysisPanelProps {
 export type AnalysisCompositionDimension = 'api_key' | 'model' | 'credentials' | 'ai_provider';
 
 const DEFAULT_COMPOSITION_DIMENSIONS: readonly AnalysisCompositionDimension[] = ['model', 'api_key', 'credentials', 'ai_provider'];
+const COMPOSITION_TAB_STORAGE_KEY = 'cli-proxy-usage-analysis-composition-tab-v1';
 
 type ChartRow = {
   label: string;
@@ -958,7 +964,7 @@ function TokenUsageChart({ rows, summary, loading, isDark, isMobile }: { rows: C
   const totalTokens = rows.reduce((sum, row) => sum + row.total, 0);
   const totalCost = toNumber(summary?.total_cost_usd);
   return (
-    <section className={`${styles.analysisCard} keeper-card-surface`}>
+    <section className={`${styles.analysisCard} ${styles.enterStep0} keeper-card-surface`}>
       <AnalysisCardHeader
         title={t('usage_stats.analysis_token_usage_title')}
         showPricingHint={hasUnavailableCost}
@@ -1066,7 +1072,7 @@ function LatencyDiagnosticsCard({ diagnostics, loading, error, isDark, isMobile 
   const unsupported = safeDiagnostics.supported === false;
   const hasData = toNumber(safeDiagnostics.total_points) > 0 && safeDiagnostics.points.length > 0;
   return (
-    <section className={`${styles.analysisCard} keeper-card-surface`}>
+    <section className={`${styles.analysisCard} ${styles.enterStep2} keeper-card-surface`}>
       <AnalysisCardHeader
         title={t('usage_stats.analysis_latency_title')}
         showPricingHint={false}
@@ -1116,8 +1122,19 @@ type CompositionTab = {
 
 function CompositionPanel({ tabs, loading, isDark, windowMinutes }: { tabs: CompositionTab[]; loading: boolean; isDark: boolean; windowMinutes: number | null }) {
   const { t } = useTranslation();
-  const [activeTabId, setActiveTabId] = useState<CompositionTab['id']>(tabs[0]?.id ?? 'model');
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
+  const [preferredTabId, setPreferredTabId] = useState(() => {
+    if (tabs.length < 2) return null;
+    try { return window.localStorage.getItem(COMPOSITION_TAB_STORAGE_KEY); }
+    catch { return null; }
+  });
+  const activeTab = tabs.find((tab) => tab.id === preferredTabId) ?? tabs[0];
+  const selectTab = (id: AnalysisCompositionDimension) => {
+    // 仅显示模型的 Key 访客视图不应覆盖管理员的选择。
+    if (tabs.length < 2) return;
+    setPreferredTabId(id);
+    try { window.localStorage.setItem(COMPOSITION_TAB_STORAGE_KEY, id); }
+    catch { /* 浏览器存储受限时仍允许本次切换。 */ }
+  };
   const items = activeTab?.items ?? EMPTY_COMPOSITION_ITEMS;
   const highlight = useAnalysisHighlight(activeTab?.id ?? 'empty');
   const rankingItems = useMemo<AnalysisRankingItem[]>(() => items.map((item, index) => ({
@@ -1172,7 +1189,7 @@ function CompositionPanel({ tabs, loading, isDark, windowMinutes }: { tabs: Comp
             {tabs.map((tab) => (
               <button key={tab.id} type="button" role="tab" aria-selected={tab.id === activeTab?.id}
                 className={`${styles.compositionTab} ${tab.id === activeTab?.id ? styles.compositionTabActive : ''}`}
-                onClick={() => setActiveTabId(tab.id)}>{tab.label}</button>
+                onClick={() => selectTab(tab.id)}>{tab.label}</button>
             ))}
           </div>
         )}
@@ -1549,8 +1566,23 @@ function Heatmap({ cells, apiKeys, apiKeyLabels, models, loading, isDark }: { ce
     setTooltip({ lines, x: left, y, placement });
   };
   const hideTooltip = () => setTooltip(null);
+  const floatingTooltip = tooltip ? (
+    <div
+      className={styles.heatmapFloatingTooltip}
+      role="tooltip"
+      style={{
+        left: tooltip.x,
+        top: tooltip.y,
+        transform: tooltip.placement === 'above' ? 'translateY(-100%)' : undefined,
+      }}
+    >
+      {tooltip.lines.map((line, index) => (
+        <span key={`${index}-${line}`} className={index === 0 ? styles.heatmapTooltipTitle : ''}>{line}</span>
+      ))}
+    </div>
+  ) : null;
   return (
-    <section className={`${styles.analysisCard} ${styles.heatmapCard} keeper-card-surface ${isDark ? styles.heatmapCardDark : styles.heatmapCardLight}`}>
+    <section className={`${styles.analysisCard} ${styles.heatmapCard} ${styles.enterStep3} keeper-card-surface ${isDark ? styles.heatmapCardDark : styles.heatmapCardLight}`}>
       <AnalysisCardHeader
         title={t('usage_stats.analysis_heatmap_title')}
         showPricingHint={hasUnavailableCost}
@@ -1687,21 +1719,7 @@ function Heatmap({ cells, apiKeys, apiKeyLabels, models, loading, isDark }: { ce
             <span className={styles.heatmapLegendRamp} aria-hidden="true" />
             <span>{t('usage_stats.analysis_heatmap_high')}</span>
           </div>
-          {tooltip ? (
-            <div
-              className={styles.heatmapFloatingTooltip}
-              role="tooltip"
-              style={{
-                left: tooltip.x,
-                top: tooltip.y,
-                transform: tooltip.placement === 'above' ? 'translateY(-100%)' : undefined,
-              }}
-            >
-              {tooltip.lines.map((line, index) => (
-                <span key={`${index}-${line}`} className={index === 0 ? styles.heatmapTooltipTitle : ''}>{line}</span>
-              ))}
-            </div>
-          ) : null}
+          {floatingTooltip ? (typeof document !== 'undefined' ? createPortal(floatingTooltip, document.body) : floatingTooltip) : null}
         </>
       )}
     </section>
@@ -1714,6 +1732,9 @@ export function AnalysisPanel({
   latencyDiagnostics,
   latencyLoading = false,
   latencyError = '',
+  subscriptionQuotas,
+  subscriptionQuotasLoading,
+  subscriptionQuotasError,
   isDark,
   isMobile,
   compositionDimensions = DEFAULT_COMPOSITION_DIMENSIONS,
@@ -1785,7 +1806,7 @@ export function AnalysisPanel({
     <ChartLifecycleProvider queryKey={modelSpeedQueryKey} source={analysis} refreshSignal={chartRefreshSignal}>
     <div className={styles.analysisPanel}>
       <TokenUsageChart rows={tokenRows} summary={analysis?.cost_summary} loading={loading} isDark={isDark} isMobile={isMobile} />
-      <div ref={pairedGridRef} className={styles.insightGrid}>
+      <div ref={pairedGridRef} className={`${styles.insightGrid} ${styles.enterStep1}`}>
         <CompositionPanel tabs={compositionTabs} loading={loading} isDark={isDark} windowMinutes={analysisWindowMinutes} />
         <TopModelsCard
           modelUsage={analysis?.model_usage}
@@ -1801,11 +1822,18 @@ export function AnalysisPanel({
       <ChartLifecycleProvider queryKey={modelSpeedQueryKey} source={latencyDiagnostics} refreshSignal={latencyRefreshSignal}>
         <LatencyDiagnosticsCard diagnostics={latencyDiagnostics} loading={latencyLoading} error={latencyError} isDark={isDark} isMobile={isMobile} />
       </ChartLifecycleProvider>
-      <div className={styles.insightGrid}>
+      <div className={`${styles.insightGrid} ${styles.enterStep3}`}>
         <AnalysisModelSpeedCard speed={analysis?.model_speed} granularity={analysis?.granularity ?? 'hourly'} loading={loading} isDark={isDark} isMobile={isMobile} timezone={analysis?.timezone} preferenceScope={modelSpeedPreferenceScope} queryKey={modelSpeedQueryKey} refreshSignal={modelSpeedRefreshSignal} />
         <ModelEfficiencyCard rows={analysis?.model_efficiency ?? []} loading={loading} isDark={isDark} isMobile={isMobile} />
       </div>
       <Heatmap cells={analysis?.heatmap?.cells ?? []} apiKeys={analysis?.heatmap?.api_keys ?? []} apiKeyLabels={analysis?.heatmap?.api_key_labels ?? {}} models={analysis?.heatmap?.models ?? []} loading={loading} isDark={isDark} />
+      {(subscriptionQuotas !== undefined || subscriptionQuotasLoading !== undefined || subscriptionQuotasError !== undefined) && (
+        <SubscriptionQuotaValueCard
+          data={subscriptionQuotas}
+          loading={subscriptionQuotasLoading ?? false}
+          error={subscriptionQuotasError}
+        />
+      )}
     </div>
     </ChartLifecycleProvider>
   );

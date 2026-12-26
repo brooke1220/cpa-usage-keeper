@@ -76,6 +76,9 @@ type UsageEventRecord struct {
 	Endpoint             string
 	AuthType             string
 	RequestID            string
+	ExecutionID          string
+	SessionID            string
+	ParentSessionID      *string
 	Provider             string
 	Source               string
 	SourceID             string
@@ -94,6 +97,9 @@ type UsageEventRecord struct {
 	CostUSD              float64
 	CostAvailable        bool
 	PricingStyle         string
+
+	CacheCreationShortTokens *int64
+	CacheCreationLongTokens  *int64
 }
 
 // UsageOverviewSummary 是 overview summary 的服务层结果。

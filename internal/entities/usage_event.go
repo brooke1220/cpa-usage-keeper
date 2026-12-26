@@ -7,9 +7,9 @@ import (
 
 // UsageEvent 是落库后的单条 usage 请求事件实体。
 type UsageEvent struct {
-	ID                   int64 `gorm:"primaryKey;index:idx_usage_events_timestamp_id,sort:desc,priority:2;index:idx_usage_events_auth_type_auth_index_id,priority:3;index:idx_usage_events_auth_index_timestamp_id,priority:3;index:idx_usage_events_source_id_timestamp_id,priority:3;index:idx_usage_events_task_parent,priority:3"`
+	ID                   int64 `gorm:"primaryKey;index:idx_usage_events_timestamp_id,sort:desc,priority:2;index:idx_usage_events_auth_type_auth_index_id,priority:3;index:idx_usage_events_auth_index_timestamp_id,priority:3;index:idx_usage_events_source_id_timestamp_id,priority:3;index:idx_usage_events_task_parent,priority:3;index:idx_usage_events_session_lookup,priority:4"`
 	EventKey             string
-	APIGroupKey          string    `gorm:"index:idx_usage_events_api_group_key_timestamp,priority:1"`
+	APIGroupKey          string    `gorm:"index:idx_usage_events_api_group_key_timestamp,priority:1;index:idx_usage_events_session_lookup,priority:1;index:idx_usage_events_session_parent,priority:1,where:parent_session_id IS NOT NULL AND parent_session_id <> '' AND session_id <> ''"`
 	IsNativeKey          *bool     `gorm:"column:is_native_key"`
 	AccessProvider       *string   `gorm:"column:access_provider"`
 	Provider             string    `gorm:"column:provider"`
@@ -18,8 +18,8 @@ type UsageEvent struct {
 	RequestID            string    `gorm:"column:request_id"`
 	ExecutionID          *string   `gorm:"column:execution_id"`
 	TraceID              *string   `gorm:"column:trace_id"`
-	SessionID            string    `gorm:"column:session_id;index:idx_usage_events_task_parent,priority:1,where:parent_session_id IS NOT NULL AND parent_session_id <> '' AND session_id <> ''"`
-	ParentSessionID      *string   `gorm:"column:parent_session_id;index:idx_usage_events_task_parent,priority:2"`
+	SessionID            string    `gorm:"column:session_id;index:idx_usage_events_task_parent,priority:1,where:parent_session_id IS NOT NULL AND parent_session_id <> '' AND session_id <> '';index:idx_usage_events_session_lookup,priority:2;index:idx_usage_events_session_parent,priority:3"`
+	ParentSessionID      *string   `gorm:"column:parent_session_id;index:idx_usage_events_task_parent,priority:2;index:idx_usage_events_session_parent,priority:2"`
 	NodeKind             *string   `gorm:"column:node_kind"`
 	IsFork               *bool     `gorm:"column:is_fork"`
 	IsCompaction         *bool     `gorm:"column:is_compaction"`
@@ -34,7 +34,7 @@ type UsageEvent struct {
 	EffectiveServiceTier string    `gorm:"column:effective_service_tier;not null;default:''"`
 	ResponseServiceTier  string    `gorm:"column:response_service_tier;not null;default:''"`
 	ExecutorType         string    `gorm:"column:executor_type;not null;default:''"`
-	Timestamp            time.Time `gorm:"serializer:storageTime;index:idx_usage_events_timestamp_id,sort:desc,priority:1;index:idx_usage_events_auth_index_timestamp_id,priority:2;index:idx_usage_events_api_group_key_timestamp,priority:2;index:idx_usage_events_source_id_timestamp_id,priority:2"`
+	Timestamp            time.Time `gorm:"serializer:storageTime;index:idx_usage_events_timestamp_id,sort:desc,priority:1;index:idx_usage_events_auth_index_timestamp_id,priority:2;index:idx_usage_events_api_group_key_timestamp,priority:2;index:idx_usage_events_source_id_timestamp_id,priority:2;index:idx_usage_events_session_lookup,priority:3"`
 	Source               string
 	AuthIndex            string `gorm:"index:idx_usage_events_auth_index;index:idx_usage_events_auth_type_auth_index_id,priority:2;index:idx_usage_events_auth_index_timestamp_id,priority:1"`
 	Failed               bool
@@ -61,4 +61,7 @@ type UsageEvent struct {
 	// 部分索引只覆盖推送行，支撑按 CPA 筛选；纯拉取部署的写入不增加索引维护。
 	SourceID        string `gorm:"not null;default:'';index:idx_usage_events_source_id_timestamp_id,priority:1,where:source_id <> ''"`
 	DeliveryEventID string `gorm:"not null;default:''"`
+	// 缺失缓存写入分档与上游明确报告零量不同；历史行保持 NULL。
+	CacheCreationShortTokens *int64 `gorm:"column:cache_creation_short_tokens"`
+	CacheCreationLongTokens  *int64 `gorm:"column:cache_creation_long_tokens"`
 }

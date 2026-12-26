@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { modelProvider, normalizeCatalog } from '../modelCatalogUtils'
+import i18n from '@/i18n'
+import { modelProvider, modelProviderLabel, normalizeCatalog } from '../modelCatalogUtils'
+
+function classify(model: string, owner?: string) {
+  const provider = modelProvider(model, owner)
+  return { key: provider.key, label: modelProviderLabel(provider, i18n.t) }
+}
 
 describe('model provider prefix priority', () => {
   it.each([
@@ -26,13 +32,19 @@ describe('model provider prefix priority', () => {
     ['Qwen/Qwen3.5-Plus', 'openai', 'provider:qwen', 'Qwen'],
     ['muse-spark', 'meta', 'provider:muse', 'Muse'],
     ['xxx/muse-spark', 'openai', 'provider:muse', 'Muse'],
-    ['mistralai/Mistral-Small', 'openai', 'owner:mistral', 'Mistral'],
-    ['codestral-latest', 'openai', 'owner:mistral', 'Mistral'],
-    ['MiniMax-M2.5', 'openai', 'owner:minimax', 'MiniMax'],
+    ['mistralai/Mistral-Small', 'openai', 'provider:mistral', 'Mistral'],
+    ['codestral-latest', 'openai', 'provider:mistral', 'Mistral'],
+    ['MiniMax-M2.5', 'openai', 'provider:minimax', 'MiniMax'],
+    ['route/DOUBAO-seed-evolving', 'openai', 'provider:doubao', 'Doubao'],
+    ['team/Hy4-Flash', 'openai', 'provider:hunyuan', 'Hunyuan'],
+    ['mimo-v2.6-pro', 'openai', 'provider:xiaomimimo', 'Xiaomi MiMo'],
+    ['step-3.7-flash', 'openai', 'provider:stepfun', 'StepFun'],
+    ['step-5-preview', 'openai', 'provider:stepfun', 'StepFun'],
+    ['command-a-plus', 'openai', 'provider:cohere', 'Cohere'],
     ['z-ai/GLM-5', 'openai', 'provider:zai', 'Z.ai'],
     ['chatglm3-6b', 'openai', 'provider:zai', 'Z.ai'],
   ])('classifies %s by its model family despite owned_by=%s', (model, owner, key, label) => {
-    expect(modelProvider(model, owner)).toMatchObject({ key, label })
+    expect(classify(model, owner)).toEqual({ key, label })
   })
 
   it.each<[string, string | undefined, string, string]>([
@@ -44,19 +56,24 @@ describe('model provider prefix priority', () => {
     ['custom-model', 'glm', 'provider:zai', 'Z.ai'],
     ['gptish', 'anthropic', 'provider:claude', 'Claude'],
     ['o365', 'anthropic', 'provider:claude', 'Claude'],
+    ['hybrid-4', 'custom', 'owner:custom', 'custom'],
+    ['step-custom', 'custom', 'owner:custom', 'custom'],
+    ['mimosa', 'custom', 'owner:custom', 'custom'],
+    ['command-agent', 'custom', 'owner:custom', 'custom'],
+    ['chat-latest', 'custom', 'owner:custom', 'custom'],
     ['my-gpt-6-astra', ' Team Gateway ', 'owner:team gateway', 'Team Gateway'],
     ['openai/custom-alias', 'custom', 'owner:custom', 'custom'],
     ['custom-model', 'constructor', 'owner:constructor', 'constructor'],
     ['custom-model', undefined, 'unknown', ''],
     ['', '   ', 'unknown', ''],
   ])('falls back to owned_by for an unrecognized family: %s', (model, owner, key, label) => {
-    expect(modelProvider(model, owner)).toMatchObject({ key, label })
+    expect(classify(model, owner)).toEqual({ key, label })
   })
 
   it('recognizes prefixes without owner metadata and preserves the full request ID', () => {
     const id = 'xxx/gpt-6-astra'
-    expect(normalizeCatalog([{ id }, { id }, { id: '' }])).toEqual([
-      { id, provider: { key: 'provider:openai', label: 'OpenAI', icon: 'openai' } },
+    expect(normalizeCatalog([{ id }, { id }, { id: '' }]).map((model) => [model.id, model.provider.key, model.provider.brand?.id])).toEqual([
+      [id, 'provider:openai', 'openai'],
     ])
   })
 

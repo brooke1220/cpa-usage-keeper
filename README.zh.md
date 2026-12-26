@@ -33,6 +33,11 @@
 
 > 本地定制分支保留旧版本地 API Key 排行。同步上游或解决冲突前，请阅读 [本地排行维护记录](./docs/local-ranking.md) 和 [仓库维护约定](./AGENTS.md)，避免再次丢失排行页面及其后端接入。
 
+## 在线演示
+
+- 访问地址：https://willxup.github.io/cpa-usage-keeper/
+- 管理员密码：`keeper-demo`
+
 ## 界面预览
 
 <table>
@@ -155,12 +160,12 @@ web/                     React + TypeScript 前端
 
 #### 前置依赖
 
-- Go 1.26.10+
-- Node.js 24.22.1+
+- Go 1.26.11+
+- Node.js 24.23.0+
 - npm
 - 一个可用的 [CLIProxyAPI（CPA）](https://github.com/router-for-me/CLIProxyAPI) 实例
 
-使用 nvm 时，在仓库根目录运行 `nvm install` 和 `nvm use`，即可选择 `.nvmrc` 中指定的版本。
+使用 nvm 时，在仓库根目录运行 `nvm install` 和 `nvm use`，即可使用 Node.js 24.x 的最新版本。
 
 #### 本地运行
 
@@ -465,6 +470,7 @@ Docker/Compose 请保持 `APP_HOST` 为空；仅限宿主机访问时，将端�
 | `LOGIN_PASSWORD` | 鉴权启用时必填 | - | 登录密码 |
 | `CPA_REQUEST_LOG_ACCESS_ENABLED` | 否 | `false` | 允许管理员通过 Keeper 查看和下载 CPA 请求日志；需要 CPA 中存在对应日志，内容可能包含请求或响应数据 |
 | `AUTH_SESSION_TTL` | 否 | `168h` | 登录 session 有效时长 |
+| `HIDE_API_KEY_PLAINTEXT` | 否 | `false` | 设为 `true` 后，API Key 设置只返回脱敏值，并隐藏查看明文和复制按钮 |
 
 ### 时区与请求行为
 
@@ -502,7 +508,7 @@ Docker/Compose 请保持 `APP_HOST` 为空；仅限宿主机访问时，将端�
 
 ### 安全提醒
 
-- 浏览器 API 会脱敏 key 类字段，但 SQLite 数据库及其未加密备份仍包含原始数据。
+- API Key 设置接口默认返回原生 Key 的明文。设为 `HIDE_API_KEY_PLAINTEXT=true` 并重启 Keeper 后，该接口不再返回明文 Key。此设置不会改变 SQLite 存储或备份；未加密的备份仍可能包含原始值。
 - 认证默认启用。若显式关闭，请在部署边界限制 Keeper 访问；公网访问应在反向代理层启用 HTTPS。
 
 ## Nginx 反向代理

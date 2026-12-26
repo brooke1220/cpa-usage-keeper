@@ -1,10 +1,11 @@
-export type KeyViewerPage = 'overview' | 'realtime' | 'analysis';
-export type KeyViewerPath = '/key-overview' | '/key-realtime' | '/key-analysis';
+export type KeyViewerPage = 'overview' | 'realtime' | 'analysis' | 'credentials';
+export type KeyViewerPath = '/key-overview' | '/key-realtime' | '/key-analysis' | '/key-credentials';
 
 export const KEY_VIEWER_PAGE_PATHS: Record<KeyViewerPage, KeyViewerPath> = {
   overview: '/key-overview',
   realtime: '/key-realtime',
   analysis: '/key-analysis',
+  credentials: '/key-credentials',
 };
 
 const KEY_VIEWER_PATHS = new Set<KeyViewerPath>(Object.values(KEY_VIEWER_PAGE_PATHS));

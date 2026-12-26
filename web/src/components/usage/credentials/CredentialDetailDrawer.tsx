@@ -1,20 +1,25 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ConfirmModal } from '@/components/ui/ConfirmModal'
 import { IconButton } from '@/components/ui/IconButton'
 import { InlineNotice } from '@/components/ui/InlineNotice'
 import { Modal } from '@/components/ui/Modal'
+import { PortalTooltip, usePortalTooltip, useTooltipDismiss } from '@/components/ui/PortalTooltip'
 import { Button } from '@/components/ui/Button'
 import { IconRefreshCw } from '@/components/ui/icons'
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon'
+import { brandLabel, resolveCredentialBrand, resolveSourceBrand } from '@/lib/brands'
 import { RequestEventLogModal } from '@/components/usage/RequestEventLogModal'
+import { ViewerDetailReads } from './credentialDetailReads'
 import { ApiError, fetchErrorEvents, fetchUsageEvents, isCostsBusy } from '@/lib/api'
-import type { ErrorEvent, UsageEvent, UsageEventRequestLogResponse } from '@/lib/types'
+import type { ErrorEvent, UsageEvent, UsageEventRequestLogResponse, UsageIdentity } from '@/lib/types'
 import { CredentialQuotaPanel } from './quota/CredentialQuotaPanel'
 import { resolveCredentialQuotaHistoryProvider, supportsCredentialQuotaHistory } from './quota/credentialQuotaCapabilities'
 import { CredentialErrorEventsList } from './CredentialErrorEventsList'
 import { CredentialModelUsage } from './CredentialModelUsage'
 import { CredentialRecentActivity } from './CredentialRecentActivity'
+import { CredentialSubscriptionSection } from './CredentialSubscriptionSection'
+import type { SubscriptionRenewal } from './CredentialSubscriptionTimer'
 import { CredentialPriorityBadge } from './CredentialSectionShell'
 import { cacheReadRateTone, credentialToneClassName, formatCredentialNumber, formatCredentialPercent, successRateTone } from './credentialMetrics'
 import { CredentialSubscriptionBadge } from './CredentialSubscriptionBadge'
@@ -22,7 +27,6 @@ import { CredentialKimiSiteBadge } from './CredentialKimiSiteBadge'
 import { CredentialRequestEventsList } from './CredentialRequestEventsList'
 import { CodexQuotaHistoryPanel } from './CodexQuotaHistoryPanel'
 import { formatCredentialTimestamp, type CredentialDetailSelection } from './credentialViewModels'
-import { credentialBrandOverride } from './credentialBrand'
 import styles from './CredentialDetailDrawer.module.scss'
 import credentialStyles from './CredentialSections.module.scss'
 
@@ -49,6 +53,12 @@ interface CredentialDetailDrawerProps {
   onRequestLogClose?: () => void
   onRequestLogDownload?: (eventId: string) => void
   requestLogDownloading?: boolean
+  /** 认证文件订阅：编辑打开页面层编辑弹框，续订和撤销走与卡片相同的接口。 */
+  onEditSubscription?: () => void
+  /** 撤销窗口内的续订，按 identity id 索引；与卡片共用，关闭抽屉后撤销入口仍在卡片上。 */
+  subscriptionRenewals?: Readonly<Record<string, SubscriptionRenewal>>
+  onRenewSubscription?: (identity: UsageIdentity) => Promise<SubscriptionRenewal | null>
+  onUndoSubscriptionRenewal?: (identity: UsageIdentity, renewal: SubscriptionRenewal) => Promise<void>
   onClose: () => void
 }
 
@@ -82,6 +92,22 @@ function appendCredentialErrorEvents(
   return merged
 }
 
+function resolveCredentialDetailAccountName(selection: CredentialDetailSelection): string | null {
+  if (selection.kind !== 'credential') return null
+  const { identity, displayName } = selection.row
+  // 只有用户设置了别名时才补充原账号/邮箱名，避免与默认展示名、文件名或内部 auth_index 重复。
+  if (!identity.alias?.trim()) return null
+  const accountName = identity.name?.trim() ?? ''
+  if (!accountName) return null
+  const normalizedDisplayName = displayName.trim()
+  const fileName = identity.file_name?.trim() ?? ''
+  const authIndex = identity.identity.trim()
+  if (accountName === normalizedDisplayName || accountName === fileName || accountName === authIndex) {
+    return null
+  }
+  return accountName
+}
+
 export function CredentialDetailDrawer({
   open,
   selection,
@@ -97,6 +123,10 @@ export function CredentialDetailDrawer({
   onRequestLogClose,
   onRequestLogDownload,
   requestLogDownloading = false,
+  onEditSubscription,
+  subscriptionRenewals,
+  onRenewSubscription,
+  onUndoSubscriptionRenewal,
   onClose,
 }: CredentialDetailDrawerProps) {
   const { t } = useTranslation()
@@ -146,6 +176,7 @@ export function CredentialDetailDrawer({
   const row = selection?.row ?? null
   const identity = row?.identity ?? null
   const selectionKey = selection ? `${selection.kind}:${identity?.id || identity?.identity || ''}` : ''
+  const viewer = useContext(ViewerDetailReads)
   const sourceFilter = identity?.identity?.trim() ?? ''
   const authTypeFilter = identity?.auth_type
   const identityId = String(identity?.id ?? '').trim()
@@ -229,7 +260,7 @@ export function CredentialDetailDrawer({
     setEventsError('')
     try {
       // 详情列表固定从当前凭证最近的原始事件开始，不继承外层页面的查询条件。
-      const response = await fetchUsageEvents(undefined, controller.signal, {
+      const response = await (viewer?.requests ?? fetchUsageEvents)(undefined, controller.signal, {
         authType: authTypeFilter,
         pageSize: REQUEST_EVENTS_PAGE_SIZE,
         cursorMode: true,
@@ -257,7 +288,7 @@ export function CredentialDetailDrawer({
         setEventsLoading(false)
       }
     }
-  }, [activeTab, authTypeFilter, onAuthRequired, open, sourceFilter, t])
+  }, [activeTab, authTypeFilter, onAuthRequired, open, sourceFilter, t, viewer])
 
   useEffect(() => {
     if (!open || activeTab !== 'requests') return
@@ -283,7 +314,7 @@ export function CredentialDetailDrawer({
     setErrorEventsError('')
     try {
       // Errors API 使用 Keeper Identity ID 定位凭证，前端不接触 CPA auth_index 等敏感关联字段。
-      const response = await fetchErrorEvents(identityId, controller.signal, undefined, ERROR_EVENTS_PAGE_SIZE)
+      const response = await (viewer?.errors ?? fetchErrorEvents)(identityId, controller.signal, undefined, ERROR_EVENTS_PAGE_SIZE)
       if (errorFirstPageControllerRef.current !== controller) return
       setErrorEvents(response.events)
       setErrorEventsNextCursor(response.has_more === true ? response.next_cursor?.trim() || null : null)
@@ -302,7 +333,7 @@ export function CredentialDetailDrawer({
         setErrorEventsLoading(false)
       }
     }
-  }, [activeTab, identityId, onAuthRequired, open, t])
+  }, [activeTab, identityId, onAuthRequired, open, t, viewer])
 
   useEffect(() => {
     if (!open || activeTab !== 'errors') return
@@ -374,7 +405,7 @@ export function CredentialDetailDrawer({
     setEventsLoadingMore(true)
     setEventsError('')
     try {
-      const response = await fetchUsageEvents(undefined, controller.signal, {
+      const response = await (viewer?.requests ?? fetchUsageEvents)(undefined, controller.signal, {
         authType: authTypeFilter,
         pageSize: REQUEST_EVENTS_PAGE_SIZE,
         cursorMode: true,
@@ -400,7 +431,7 @@ export function CredentialDetailDrawer({
         setEventsLoadingMore(false)
       }
     }
-  }, [authTypeFilter, eventsLoading, eventsLoadingMore, eventsNextCursor, onAuthRequired, sourceFilter, t])
+  }, [authTypeFilter, eventsLoading, eventsLoadingMore, eventsNextCursor, onAuthRequired, sourceFilter, t, viewer])
 
   const loadMoreErrorEvents = useCallback(async () => {
     const cursor = errorEventsNextCursor?.trim()
@@ -410,7 +441,7 @@ export function CredentialDetailDrawer({
     setErrorEventsLoadingMore(true)
     setErrorEventsError('')
     try {
-      const response = await fetchErrorEvents(identityId, controller.signal, cursor, ERROR_EVENTS_PAGE_SIZE)
+      const response = await (viewer?.errors ?? fetchErrorEvents)(identityId, controller.signal, cursor, ERROR_EVENTS_PAGE_SIZE)
       if (errorLoadMoreControllerRef.current !== controller) return
       setErrorEvents((current) => appendCredentialErrorEvents(current, response.events))
       setErrorEventsAutoLoadMore(true)
@@ -430,20 +461,37 @@ export function CredentialDetailDrawer({
         setErrorEventsLoadingMore(false)
       }
     }
-  }, [errorEventsLoading, errorEventsLoadingMore, errorEventsNextCursor, identityId, onAuthRequired, t])
+  }, [errorEventsLoading, errorEventsLoadingMore, errorEventsNextCursor, identityId, onAuthRequired, t, viewer])
 
   if (!selection || !row || !identity) return null
+  // 订阅信息只属于认证文件；AI Provider 即使响应里有该字段也不展示。
+  const subscriptionBilling = selection.kind === 'credential' ? identity.subscription_billing ?? null : null
 
+  const accountName = resolveCredentialDetailAccountName(selection)
+  const subtitleText = selection.kind === 'credential'
+    ? identity.file_name?.trim() || '-'
+    : `${selection.row.providerLabel} · ${selection.row.typeLabel} · ${selection.row.authTypeLabel}`
+
+  // 认证文件按凭证语境识别（meta 是 Muse），AI 供应商按原始来源类型识别；图标的无障碍名称用品牌名。
+  const brand = selection.kind === 'credential' ? resolveCredentialBrand(identity.type) : resolveSourceBrand(identity.type)
   const title = (
     <div className={styles.drawerTitle}>
-      <ProviderBrandIcon providerType={(selection.kind === 'credential' ? credentialBrandOverride(identity.type)?.iconType : undefined) ?? identity.type} size={36} ariaLabel={row.typeLabel} />
+      <ProviderBrandIcon brand={brand} size={36} ariaLabel={brand ? brandLabel(brand, t) : undefined} />
       <div className={styles.drawerTitleText}>
-        <strong>{row.displayName}</strong>
-        <span data-credential-detail-subtitle>
-          {selection.kind === 'credential'
-            ? identity.file_name?.trim() || '-'
-            : `${row.providerLabel} · ${row.typeLabel} · ${row.authTypeLabel}`}
-        </span>
+        {accountName ? (
+          <div className={styles.drawerTitlePrimary}>
+            <DrawerOverflowText as="strong" text={row.displayName} className={styles.drawerTitleName} />
+            <DrawerOverflowText text={accountName} className={styles.drawerTitleAccount} data-credential-detail-account="" />
+          </div>
+        ) : (
+          <DrawerOverflowText as="strong" text={row.displayName} className={styles.drawerTitleName} />
+        )}
+        <DrawerOverflowText
+          text={subtitleText}
+          tooltipEnabled={subtitleText !== '-'}
+          className={accountName ? `${styles.drawerTitleSubtitle} ${styles.drawerTitleSubtitleMuted}` : styles.drawerTitleSubtitle}
+          data-credential-detail-subtitle=""
+        />
       </div>
       <div className={styles.drawerTitleBadges}>
         {selection.kind === 'credential' && <CredentialKimiSiteBadge identityType={identity.type} />}
@@ -558,13 +606,13 @@ export function CredentialDetailDrawer({
         </div>
 
         {activeTab === 'overview' ? (
-          <section id={overviewPanelId} role="tabpanel" aria-labelledby={overviewTabId} className={styles.overviewPanel}>
+          <section key={activeTab} id={overviewPanelId} role="tabpanel" aria-labelledby={overviewTabId} className={`${styles.overviewPanel} ${styles.tabPanelEnter}`}>
           <section className={styles.overviewSection} data-credential-overview-section="cumulative">
           <div className={styles.summaryToolbar}>
             <h3>{t('usage_stats.credentials_detail_cumulative')}</h3>
             {identity.stats_reset_at ? <span>{t('usage_stats.credentials_stats_since', { time: formatCredentialTimestamp(identity.stats_reset_at) ?? identity.stats_reset_at })}</span> : null}
             {onResetStats ? (
-              <Button type="button" variant="secondary" size="sm" elevation="flat" className={styles.statsResetButton} disabled={resettingStats} onClick={() => {
+              <Button type="button" variant="ghost" size="sm" elevation="flat" className={styles.statsResetButton} disabled={resettingStats} onClick={() => {
                 setStatsResetError('')
                 setResetTarget({ id: identityId, name: row.displayName })
               }}>
@@ -587,26 +635,59 @@ export function CredentialDetailDrawer({
                 </>
               )}
             />
-            <DetailMetric valueTone={successRateTone(row.successRate)} label={t('usage_stats.success_rate')} value={formatCredentialPercent(row.successRate)} />
-            <DetailMetric label={t('usage_stats.total_tokens')} value={formatCredentialNumber(row.totalTokens)} />
-            <DetailMetric valueTone={cacheReadRateTone(row.cacheReadRate)} label={t('usage_stats.cache_rate')} value={formatCredentialPercent(row.cacheReadRate)} />
+            {/* 四格都给第二行，避免只有请求总数下面有内容导致高低不齐。 */}
+            <DetailMetric
+              valueTone={successRateTone(row.successRate)}
+              label={t('usage_stats.success_rate')}
+              value={formatCredentialPercent(row.successRate)}
+              detail={row.successRate === null ? undefined : (
+                <span className={styles.summaryRateBar} aria-hidden="true" data-credential-detail-success-bar="">
+                  <span style={{ width: `${Math.min(100, Math.max(0, row.successRate))}%` }} />
+                </span>
+              )}
+            />
+            <DetailMetric
+              label={t(selection.kind === 'credential' && selection.row.tokensEstimated ? 'usage_stats.credentials_plugin_estimate' : 'usage_stats.total_tokens')}
+              value={formatCredentialNumber(row.totalTokens)}
+              detail={<>{t('usage_stats.input_tokens')} <span className={styles.summaryDetailValue}>{formatCredentialNumber(row.inputTokens)}</span></>}
+            />
+            <DetailMetric
+              valueTone={cacheReadRateTone(row.cacheReadRate)}
+              label={t('usage_stats.cache_rate')}
+              value={formatCredentialPercent(row.cacheReadRate)}
+              detail={<>{t('usage_stats.cache_read_tokens')} <span className={styles.summaryDetailValue}>{formatCredentialNumber(row.cacheReadTokens)}</span></>}
+            />
           </div>
           </section>
-          <CredentialRecentActivity displayName={row.displayName} health={row.credentialHealth} windowCacheReadRate={row.windowCacheReadRate} />
-          {selection.kind === 'credential' ? (
+          {/* 累计统计下方一行：订阅（仅认证文件且已设置）与最近运行并排，没有订阅时最近运行占满整行。 */}
+          <div className={subscriptionBilling ? `${styles.overviewRow} ${styles.overviewRowSplit}` : styles.overviewRow} data-credential-overview-row="">
+            {subscriptionBilling && (
+              <CredentialSubscriptionSection
+                billing={subscriptionBilling}
+                displayName={row.displayName}
+                readOnly={!!viewer || Boolean(identity.is_deleted)}
+                renewal={subscriptionRenewals?.[identity.id] ?? null}
+                onEdit={onEditSubscription}
+                onRenew={onRenewSubscription ? () => onRenewSubscription(identity) : undefined}
+                onUndo={onUndoSubscriptionRenewal ? (renewal) => onUndoSubscriptionRenewal(identity, renewal) : undefined}
+              />
+            )}
+            <CredentialRecentActivity displayName={row.displayName} health={row.credentialHealth} windowCacheReadRate={row.windowCacheReadRate} />
+          </div>
+          {selection.kind === 'credential' && identity.plugin_quota_supported !== false ? (
             <section className={styles.overviewSection} data-credential-overview-section="quota">
               <h3>{t('usage_stats.credentials_detail_quota')}</h3>
-              <div className={styles.quotaRows}><DrawerQuotaPanel key={selectionKey} row={selection.row} quotaUsageMode="current" timeZone={timeZone} /></div>
+              <div className={styles.quotaRows}><DrawerQuotaPanel key={selectionKey} row={selection.row} variant="detail" quotaUsageMode="current" timeZone={timeZone} /></div>
             </section>
           ) : null}
           <DrawerModelUsage identityId={identityId} onAuthRequired={onAuthRequired} />
           </section>
         ) : activeTab === 'quota-history' && hasQuotaHistory ? (
-          <section id={quotaHistoryPanelId} role="tabpanel" aria-labelledby={quotaHistoryTabId} className={styles.quotaHistoryPanel}>
+          <section key={activeTab} id={quotaHistoryPanelId} role="tabpanel" aria-labelledby={quotaHistoryTabId} className={`${styles.quotaHistoryPanel} ${styles.tabPanelEnter}`}>
             <CodexQuotaHistoryPanel key={`${sourceFilter}:${quotaHistoryProvider}`} authIndex={sourceFilter} onAuthRequired={onAuthRequired} />
           </section>
         ) : activeTab === 'requests' ? (
-          <section id={requestsPanelId} role="tabpanel" aria-labelledby={requestsTabId} className={styles.requestsPanel}>
+          <section key={activeTab} id={requestsPanelId} role="tabpanel" aria-labelledby={requestsTabId} className={`${styles.requestsPanel} ${styles.tabPanelEnter}`}>
             {eventsError ? <InlineNotice variant="danger" role="status" className={styles.requestError}>{eventsError}</InlineNotice> : null}
             {eventsError && events.length === 0 ? null : (
               <CredentialRequestEventsList
@@ -623,7 +704,7 @@ export function CredentialDetailDrawer({
             )}
           </section>
         ) : (
-          <section id={errorsPanelId} role="tabpanel" aria-labelledby={errorsTabId} className={styles.errorsPanel}>
+          <section key={activeTab} id={errorsPanelId} role="tabpanel" aria-labelledby={errorsTabId} className={`${styles.errorsPanel} ${styles.tabPanelEnter}`}>
             {errorEventsError ? <InlineNotice variant="danger" role="status" className={styles.requestError}>{errorEventsError}</InlineNotice> : null}
             {errorEventsError && errorEvents.length === 0 ? null : (
               <CredentialErrorEventsList
@@ -663,6 +744,105 @@ export function CredentialDetailDrawer({
           downloading={requestLogDownloading}
         />
       ) : null}
+    </>
+  )
+}
+
+function DrawerOverflowText({
+  as = 'span',
+  text,
+  className,
+  tooltipEnabled = true,
+  ...rest
+}: {
+  as?: 'strong' | 'span'
+  text: string
+  className?: string
+  tooltipEnabled?: boolean
+  'data-credential-detail-account'?: string
+  'data-credential-detail-subtitle'?: string
+}) {
+  const open = useContext(CredentialDetailOpenContext)
+  const enabled = open && tooltipEnabled
+  const anchor = useRef<HTMLElement>(null)
+  const pointerType = useRef<string | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const id = `credential-detail-text-${useId()}`
+  const { tooltip, showOnMouseEnter, hideOnMouseLeave, showOnFocus, dismiss } = usePortalTooltip({ trackAnchor: true })
+  const interactive = enabled && overflowing
+
+  const measureOverflow = useCallback(() => {
+    const node = anchor.current
+    if (!node) return
+    // 只有真实被省略号截断时才启用自定义 Tooltip，未截断文本不弹多余提示。
+    const next = enabled && node.scrollWidth > node.clientWidth
+    if (!next) dismiss()
+    setOverflowing((current) => (current === next ? current : next))
+  }, [dismiss, enabled])
+
+  useLayoutEffect(() => {
+    const node = anchor.current
+    if (!node) return
+    const frame = window.requestAnimationFrame(measureOverflow)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureOverflow)
+    observer?.observe(node)
+    window.addEventListener('resize', measureOverflow)
+    document.fonts?.addEventListener('loadingdone', measureOverflow)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.removeEventListener('resize', measureOverflow)
+      document.fonts?.removeEventListener('loadingdone', measureOverflow)
+    }
+  }, [measureOverflow, text])
+
+  useEffect(() => {
+    // 抽屉进入关闭动画快照或切换凭证/文本时立即收起浮层，避免旧提示残留或继续拦截 Escape。
+    dismiss()
+    pointerType.current = null
+  }, [enabled, text, dismiss])
+
+  useTooltipDismiss({ open: interactive && tooltip !== null, dismiss, outsidePointer: { anchorRef: anchor, capture: true } })
+
+  const sharedProps = {
+    ...rest,
+    className,
+    tabIndex: interactive ? 0 : undefined,
+    'aria-describedby': interactive && tooltip ? id : undefined,
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      if (interactive) pointerType.current = event.pointerType
+    },
+    onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
+      if (interactive && event.pointerType !== 'touch' && event.currentTarget.scrollWidth > event.currentTarget.clientWidth) {
+        showOnMouseEnter([text], event.currentTarget)
+      }
+    },
+    onPointerLeave: (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.pointerType !== 'touch') hideOnMouseLeave(event.currentTarget)
+    },
+    onFocus: (event: ReactFocusEvent<HTMLElement>) => {
+      if (interactive && !pointerType.current && event.currentTarget.scrollWidth > event.currentTarget.clientWidth) {
+        showOnFocus([text], event.currentTarget)
+      }
+    },
+    onBlur: () => {
+      pointerType.current = null
+      dismiss()
+    },
+    onClick: (event: ReactMouseEvent<HTMLElement>) => {
+      const currentPointerType = pointerType.current
+      pointerType.current = null
+      if (interactive && (currentPointerType === 'touch' || currentPointerType === 'pen') && event.currentTarget.scrollWidth > event.currentTarget.clientWidth) {
+        if (tooltip) dismiss()
+        else showOnFocus([text], event.currentTarget)
+      }
+    },
+  }
+
+  return (
+    <>
+      {as === 'strong' ? <strong ref={anchor} {...sharedProps}>{text}</strong> : <span ref={anchor} {...sharedProps}>{text}</span>}
+      <PortalTooltip id={id} tooltip={interactive ? tooltip : null} />
     </>
   )
 }

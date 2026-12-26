@@ -130,7 +130,11 @@ func SyncCPAAPIKeys(db *gorm.DB, keys []string, syncedAt time.Time) error {
 		if err := tx.Model(&entities.CPAAPIKey{}).Where("id IN ? AND push_seen = ? AND source_type = ?", staleIDs, true, entities.CPAAPIKeySourceNative).Updates(map[string]any{"pull_seen": false, "updated_at": syncedAt}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&entities.CPAAPIKey{}).Where("id IN ? AND push_seen = ? AND source_type = ?", staleIDs, false, entities.CPAAPIKeySourceNative).Updates(map[string]any{"pull_seen": false, "is_deleted": true, "updated_at": syncedAt}).Error
+		// 同名 Key 重现时会复用主键，不能恢复此前的授权。
+		if err := tx.Where("cpa_api_key_id IN ?", staleIDs).Delete(&entities.CPAAPIKeyIdentity{}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&entities.CPAAPIKey{}).Where("id IN ? AND push_seen = ? AND source_type = ?", staleIDs, false, entities.CPAAPIKeySourceNative).Updates(map[string]any{"pull_seen": false, "is_deleted": true, "updated_at": syncedAt, "can_view_identity_detail": false, "can_refresh_quota": false}).Error
 	})
 }
 

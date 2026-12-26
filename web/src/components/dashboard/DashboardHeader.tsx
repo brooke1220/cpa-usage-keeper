@@ -10,6 +10,7 @@ import styles from './DashboardHeader.module.scss';
 
 interface DashboardHeaderProps {
   backToCPA?: string;
+  backToCPADisabled?: boolean;
   identity?: string;
   onLogout: () => void;
   loggingOut?: boolean;
@@ -18,7 +19,7 @@ interface DashboardHeaderProps {
   updateAvailable?: boolean;
 }
 
-export function DashboardHeader({ backToCPA, identity, onLogout, loggingOut = false, onCheckUpdates, checkingUpdates = false, updateAvailable = false }: DashboardHeaderProps) {
+export function DashboardHeader({ backToCPA, backToCPADisabled = false, identity, onLogout, loggingOut = false, onCheckUpdates, checkingUpdates = false, updateAvailable = false }: DashboardHeaderProps) {
   const { t, i18n } = useTranslation();
   const theme = useThemeStore((state) => state.theme);
   const setTheme = useThemeStore((state) => state.setTheme);
@@ -27,7 +28,7 @@ export function DashboardHeader({ backToCPA, identity, onLogout, loggingOut = fa
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const language = isSupportedLanguage(i18n.language) ? i18n.language : 'en';
-  const languages = [{ value: 'en', label: 'English' }, { value: 'zh', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' }];
+  const languages = [{ value: 'en', label: 'English' }, { value: 'zh', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'ru', label: 'Русский' }];
   const themes = [{ value: 'white', label: t('usage_stats.theme_light') }, { value: 'dark', label: t('usage_stats.theme_dark') }, { value: 'auto', label: t('usage_stats.theme_auto') }];
   const selectedTheme = theme === 'light' ? 'white' : theme;
   const nextTheme = selectedTheme === 'white' ? 'dark' : selectedTheme === 'dark' ? 'auto' : 'white';
@@ -49,7 +50,7 @@ export function DashboardHeader({ backToCPA, identity, onLogout, loggingOut = fa
   return <header className={styles.header} data-dashboard-header>
     <BrandLink className={styles.brand} />
     <div className={styles.actions}>
-      {backToCPA && <a className={styles.back} href={backToCPA} target="_blank" rel="noreferrer" aria-label={t('usage_stats.back_to_cpa_aria')}><span className={styles.backFull}>{t('usage_stats.back_to_cpa')}</span><span className={styles.backShort}>CPA</span><IconExternalLink size={14} aria-hidden="true" /></a>}
+      {backToCPA && <a className={styles.back} href={backToCPADisabled ? undefined : backToCPA} role={backToCPADisabled ? 'link' : undefined} aria-disabled={backToCPADisabled || undefined} tabIndex={backToCPADisabled ? -1 : undefined} target="_blank" rel="noreferrer" aria-label={t('usage_stats.back_to_cpa_aria')}><span className={styles.backFull}>{t('usage_stats.back_to_cpa')}</span><span className={styles.backShort}>CPA</span><IconExternalLink size={14} aria-hidden="true" /></a>}
       {identity && <span className={styles.identity} title={identity}>{identity}</span>}
       <Select
         value={language}
@@ -64,7 +65,7 @@ export function DashboardHeader({ backToCPA, identity, onLogout, loggingOut = fa
         dropdownMinWidth={160}
         fullWidth={false}
         showChevron={false}
-        renderValue={() => <span data-dashboard-language={language}>{language === 'zh' ? '中' : language === 'zh-TW' ? '繁' : 'EN'}</span>}
+        renderValue={() => <span data-dashboard-language={language}>{language === 'zh' ? '中' : language === 'zh-TW' ? '繁' : language === 'ru' ? 'РУ' : 'EN'}</span>}
       />
       <button
         type="button"

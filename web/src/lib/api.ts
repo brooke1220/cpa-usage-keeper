@@ -1,5 +1,5 @@
-import { type AnalysisLatencyDiagnostics, type AnalysisResponse, type CredentialsManagementResponse, type AuthManagedSessionsResponse, type AuthSessionResponse, type CodexQuotaHistoryResponse, type CpaApiKeyDisplayItem, type CpaApiKeyOptionsResponse, type CpaApiKeySettingsResponse, type CpaApiKeysResponse, type ErrorEventsResponse, type HiddenCpaApiKeysResponse, type OverviewRealtimeBlock, type OverviewRealtimeWindow, type PricingSyncSource, type QuotaAutoRefreshSettings, type StatusResponse, type UpdateCheckResponse, type UsageActivityRequest, type UsageActivityResponse, type UsageEventModelFilterOptionsResponse, type UsageEventRequestLogResponse, type UsageEventSourceFilterOptionsResponse, type UsageRangeRequest, type UsageIdentitiesPageResponse, type UsageIdentitiesResponse, type UsageEventsResponse, type UsageIdentity, type UsageIdentityAuthType, type UsageOverviewComparisons, type UsageOverviewResponse, type UsageQuotaCacheResponse, type UsageQuotaInspectionStatusResponse, type UsageQuotaRefreshResponse, type UsageQuotaRefreshTaskResponse, type UsageQuotaResetCreditsResponse, type UsageQuotaResetResponse, type VersionResponse } from './types'
-import type { DeletePricingModelResponse, ModelPricingConfig, PricingErrorResponse, PricingFieldError, PricingModelOptionsResponse, PricingModelsResponse, PricingRecalculationOptions, PricingRecalculationTask, PricingSyncApplyRequest, PricingSyncApplyResponse, PricingSyncFetchResponse, SavePricingModelResponse, StartPricingRecalculationRequest, StartPricingRecalculationResponse, UsageIdentityModelsRange, UsageIdentityModelsResponse } from './types'
+import { type AnalysisLatencyDiagnostics, type AnalysisResponse, type CredentialsManagementResponse, type AuthManagedSessionsResponse, type AuthSessionResponse, type CodexQuotaHistoryResponse, type QuotaCyclePlan, type CpaApiKeyDisplayItem, type CpaApiKeyOptionsResponse, type CpaApiKeySettingsResponse, type CpaApiKeysResponse, type ErrorEventsResponse, type HiddenCpaApiKeysResponse, type OverviewRealtimeBlock, type OverviewRealtimeWindow, type PricingSyncSource, type QuotaAutoRefreshSettings, type StatusResponse, type SubscriptionQuotaAnalysisResponse, type UpdateCheckResponse, type UsageActivityRequest, type UsageActivityResponse, type UsageEventModelFilterOptionsResponse, type UsageEventRequestLogResponse, type UsageEventSourceFilterOptionsResponse, type UsageEventsImportResponse, type UsageRangeRequest, type UsageIdentitiesPageResponse, type UsageIdentitiesResponse, type UsageEventsResponse, type UsageSessionsResponse, type UsageIdentity, type UsageIdentityAuthType, type UsageOverviewComparisons, type UsageOverviewResponse, type UsageQuotaCacheResponse, type UsageQuotaInspectionStatusResponse, type UsageQuotaRefreshResponse, type UsageQuotaRefreshTaskResponse, type UsageQuotaResetCreditsResponse, type UsageQuotaResetResponse, type UsageQuotaResetSelection, type VersionResponse } from './types'
+import type { DeletePricingModelResponse, ModelPricingConfig, PricingErrorResponse, PricingFieldError, PricingModelOptionsResponse, PricingModelsResponse, PricingRecalculationOptions, PricingRecalculationTask, PricingSyncApplyRequest, PricingSyncApplyResponse, PricingSyncFetchResponse, SavePricingModelResponse, StartPricingRecalculationRequest, StartPricingRecalculationResponse, UsageIdentityModelsRange, UsageIdentityModelsResponse, UsageSubscriptionBillingInput, UsageSubscriptionBillingRenewResponse, UsageSubscriptionBillingSnapshot } from './types'
 import { isCPAMCEmbed } from '@/embed/cpamcEmbed'
 import { resolveUsageRequestRange } from '@/utils/usage/rangeQuery'
 
@@ -207,11 +207,11 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       headers.set(EMBED_SESSION_HEADER, embedSessionToken)
     }
   }
-  const response = await fetch(input, {
-    ...init,
-    credentials: 'include',
-    headers,
-  })
+  const transportOptions = { ...init, credentials: 'include' as const, headers }
+  // 仅 Demo 构建包含内存传输；正式产物继续直接使用原有 fetch。
+  const response = import.meta.env.MODE === 'demo'
+    ? await (await import('@/demo/transport')).demoTransport.request(input, transportOptions)
+    : await fetch(input, transportOptions)
   if (response.status === 503 && typeof window !== 'undefined') {
     try {
       const payload = await response.clone().json() as { code?: string }
@@ -496,6 +496,21 @@ export async function fetchUsageOverviewRealtime(options: FetchUsageOverviewReal
   return normalizeOverviewRealtimeBlock(payload, window)
 }
 
+export interface FetchUsageSessionsOptions {
+  apiKeyId?: string
+  cursor?: string
+  signal?: AbortSignal
+}
+
+export async function fetchUsageSessions(request: UsageRangeRequest, options: FetchUsageSessionsOptions = {}): Promise<UsageSessionsResponse> {
+  const params = buildUsageRangeParams(request)
+  if (options.apiKeyId) params.set('api_key_id', options.apiKeyId)
+  if (options.cursor) params.set('cursor', options.cursor)
+  const response = await apiFetch(`${apiPath('/usage/sessions')}?${params.toString()}`, { signal: options.signal, cache: 'no-store' })
+  if (!response.ok) await parseApiError(response, `Failed to load usage sessions: ${response.status}`)
+  return response.json()
+}
+
 export interface FetchUsageEventsOptions {
   page?: number
   pageSize?: number
@@ -619,13 +634,13 @@ export async function fetchUsageEvents(request: UsageRangeRequest | undefined, s
   return response.json()
 }
 
-export async function fetchErrorEvents(identityId: string, signal?: AbortSignal, cursor?: string, pageSize = 50): Promise<ErrorEventsResponse> {
+export async function fetchErrorEvents(identityId: string, signal?: AbortSignal, cursor?: string, pageSize = 50, keyViewer = false): Promise<ErrorEventsResponse> {
   const params = new URLSearchParams()
   params.set('page_size', String(pageSize))
   const normalizedCursor = cursor?.trim()
   if (normalizedCursor) params.set('cursor', normalizedCursor)
   const query = params.toString()
-  const response = await apiFetch(`${apiPath(`/usage/identities/${encodeURIComponent(identityId)}/errors`)}?${query}`, { signal, cache: 'no-store' })
+  const response = await apiFetch(`${apiPath(keyViewer ? `/key-credentials/${encodeURIComponent(identityId)}/errors` : `/usage/identities/${encodeURIComponent(identityId)}/errors`)}?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) {
     await parseApiError(response, `Failed to load CPA error events: ${response.status}`)
   }
@@ -667,7 +682,34 @@ export async function exportUsageEvents(request: UsageRangeRequest, format: Usag
   }
 }
 
-export const USAGE_IDENTITY_PAGE_SORTS = ['priority', 'total_requests', 'total_tokens', 'last_used_at'] as const
+export interface ImportUsageEventsRequest {
+  file: File
+  identityId: string
+  apiKeyId: string
+}
+
+// 单次同步上传 CSV/XLSX 请求事件文件，整份文件关联到所选凭证与 API Key；
+// 不手动设置 Content-Type，交由浏览器生成 multipart boundary。
+export async function importUsageEvents(
+  request: ImportUsageEventsRequest,
+  signal?: AbortSignal,
+): Promise<UsageEventsImportResponse> {
+  const formData = new FormData()
+  formData.append('file', request.file)
+  formData.append('identity_id', request.identityId)
+  formData.append('api_key_id', request.apiKeyId)
+  const response = await apiFetch(apiPath('/usage/events/import'), {
+    method: 'POST',
+    body: formData,
+    signal,
+  })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to import usage events: ${response.status}`)
+  }
+  return response.json()
+}
+
+export const USAGE_IDENTITY_PAGE_SORTS = ['priority', 'total_requests', 'total_tokens', 'last_used_at', 'subscription_period_end'] as const
 export type UsageIdentityPageSort = typeof USAGE_IDENTITY_PAGE_SORTS[number]
 
 export interface FetchUsageIdentitiesPageOptions {
@@ -687,6 +729,20 @@ export async function fetchUsageIdentities(signal?: AbortSignal): Promise<UsageI
   return response.json()
 }
 
+export async function fetchKeyCredential(id: string, signal: AbortSignal): Promise<UsageIdentity> {
+  const response = await apiFetch(apiPath(`/key-credentials/${encodeURIComponent(id)}`), { signal, cache: 'no-store' })
+  if (!response.ok) await parseApiError(response, 'Failed to load credential')
+  return response.json()
+}
+
+export async function fetchKeyCredentialRequests(id: string, signal?: AbortSignal, cursor?: string, pageSize = 50): Promise<UsageEventsResponse> {
+  const params = new URLSearchParams({ page_size: String(pageSize) })
+  if (cursor) params.set('cursor', cursor)
+  const response = await apiFetch(`${apiPath(`/key-credentials/${encodeURIComponent(id)}/requests`)}?${params}`, { signal, cache: 'no-store' })
+  if (!response.ok) await parseApiError(response, 'Failed to load credential requests')
+  return response.json()
+}
+
 export async function fetchUsageIdentity(id: string, signal?: AbortSignal): Promise<UsageIdentity> {
   const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}`), { signal })
   if (!response.ok) {
@@ -695,9 +751,9 @@ export async function fetchUsageIdentity(id: string, signal?: AbortSignal): Prom
   return response.json()
 }
 
-export async function fetchUsageIdentityModels(id: string, range: UsageIdentityModelsRange, signal?: AbortSignal): Promise<UsageIdentityModelsResponse> {
+export async function fetchUsageIdentityModels(id: string, range: UsageIdentityModelsRange, signal?: AbortSignal, keyViewer = false): Promise<UsageIdentityModelsResponse> {
   const params = new URLSearchParams({ range })
-  const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}/models?${params}`), { signal })
+  const response = await apiFetch(apiPath(keyViewer ? `/key-credentials/${encodeURIComponent(id)}/models?${params}` : `/usage/identities/${encodeURIComponent(id)}/models?${params}`), { signal })
   if (!response.ok) {
     await parseApiError(response, `Failed to load identity model usage: ${response.status}`)
   }
@@ -705,7 +761,14 @@ export async function fetchUsageIdentityModels(id: string, range: UsageIdentityM
 }
 
 export async function fetchUsageIdentitiesPage(signal?: AbortSignal, options?: FetchUsageIdentitiesPageOptions): Promise<UsageIdentitiesPageResponse> {
-  // Credentials 两个分区共用分页接口，通过 auth_type 控制服务端过滤。
+  return fetchIdentityPage(false, signal, options)
+}
+
+export function fetchKeyCredentials(signal: AbortSignal, options: Omit<FetchUsageIdentitiesPageOptions, 'sort'>) {
+  return fetchIdentityPage<import('./types').KeyCredentialsPageResponse>(true, signal, options)
+}
+
+async function fetchIdentityPage<T extends UsageIdentitiesPageResponse = UsageIdentitiesPageResponse>(keyViewer: boolean, signal?: AbortSignal, options?: FetchUsageIdentitiesPageOptions): Promise<T> {
   const params = new URLSearchParams()
   if (options?.authType) {
     params.set('auth_type', String(options.authType))
@@ -728,7 +791,7 @@ export async function fetchUsageIdentitiesPage(signal?: AbortSignal, options?: F
     params.set('page_size', String(Math.floor(options.pageSize)))
   }
   const query = params.toString()
-  const response = await apiFetch(`${apiPath('/usage/identities/page')}${query ? `?${query}` : ''}`, { signal })
+  const response = await apiFetch(`${apiPath(keyViewer ? '/key-credentials/page' : '/usage/identities/page')}${query ? `?${query}` : ''}`, { signal })
   if (!response.ok) {
     await parseApiError(response, `Failed to load usage identities page: ${response.status}`)
   }
@@ -749,6 +812,51 @@ export async function updateUsageIdentityAlias(id: string, alias: string | null)
   return response.json()
 }
 
+/** expectedPeriodEnd 是编辑框打开时看到的到期时间，未设置时为 null；与当前不一致时后端返回 409。 */
+export async function updateUsageIdentitySubscriptionBilling(id: string, input: UsageSubscriptionBillingInput, expectedPeriodEnd: string | null): Promise<UsageIdentity> {
+  const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}/subscription-billing`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...input, expected_period_end: expectedPeriodEnd }),
+  })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to update subscription: ${response.status}`)
+  }
+  return response.json()
+}
+
+export async function clearUsageIdentitySubscriptionBilling(id: string): Promise<UsageIdentity> {
+  const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}/subscription-billing`), { method: 'DELETE' })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to clear subscription: ${response.status}`)
+  }
+  return response.json()
+}
+
+export async function renewUsageIdentitySubscriptionBilling(id: string, expectedPeriodEnd: string): Promise<UsageSubscriptionBillingRenewResponse> {
+  const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}/subscription-billing/renew`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expected_period_end: expectedPeriodEnd }),
+  })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to renew subscription: ${response.status}`)
+  }
+  return response.json()
+}
+
+export async function undoUsageIdentitySubscriptionBillingRenewal(id: string, expectedPeriodEnd: string, previous: UsageSubscriptionBillingSnapshot): Promise<UsageIdentity> {
+  const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}/subscription-billing/undo`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expected_period_end: expectedPeriodEnd, previous }),
+  })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to undo subscription renewal: ${response.status}`)
+  }
+  return response.json()
+}
+
 export async function resetUsageIdentityStats(id: string): Promise<UsageIdentity> {
   const response = await apiFetch(apiPath(`/usage/identities/${encodeURIComponent(id)}/stats/reset`), { method: 'POST' })
   if (!response.ok) {
@@ -758,8 +866,16 @@ export async function resetUsageIdentityStats(id: string): Promise<UsageIdentity
 }
 
 export async function fetchUsageQuotaCache(authIndexes: string[], signal?: AbortSignal): Promise<UsageQuotaCacheResponse> {
+  return fetchQuotaCache(false, authIndexes, signal)
+}
+
+export function fetchKeyQuotaCache(authIndexes: string[], signal: AbortSignal) {
+  return fetchQuotaCache(true, authIndexes, signal)
+}
+
+async function fetchQuotaCache(keyViewer: boolean, authIndexes: string[], signal?: AbortSignal): Promise<UsageQuotaCacheResponse> {
   // cache 只读后端已有结果，不携带刷新 limit，避免把缓存读取误当队列提交。
-  const response = await apiFetch(apiPath('/quota/cache'), {
+  const response = await apiFetch(apiPath(keyViewer ? '/key-credentials/quota/cache' : '/quota/cache'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -781,13 +897,29 @@ export async function fetchCodexQuotaHistory(
   authIndex: string,
   options: FetchCodexQuotaHistoryOptions = {},
   signal?: AbortSignal,
+  viewerIdentityId?: string,
 ): Promise<CodexQuotaHistoryResponse> {
   const params = new URLSearchParams()
   if (options.windowRole) params.set('window_role', options.windowRole)
   const query = params.toString()
-  const response = await apiFetch(`${apiPath(`/quota/history/${encodeURIComponent(authIndex)}`)}${query ? `?${query}` : ''}`, { signal })
+  const response = await apiFetch(`${apiPath(viewerIdentityId !== undefined ? `/key-credentials/${encodeURIComponent(viewerIdentityId)}/quota-history` : `/quota/history/${encodeURIComponent(authIndex)}`)}${query ? `?${query}` : ''}`, { signal })
   if (!response.ok) {
     await parseApiError(response, `Failed to load quota history: ${response.status}`)
+  }
+  return response.json()
+}
+
+export async function setQuotaCyclePlan(
+  authIndex: string, cycleId: number, plan: string | null, signal?: AbortSignal,
+): Promise<QuotaCyclePlan> {
+  const response = await apiFetch(apiPath(`/quota/history/${encodeURIComponent(authIndex)}/cycles/${cycleId}/subscription-plan`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan }),
+    signal,
+  })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to update quota cycle plan: ${response.status}`)
   }
   return response.json()
 }
@@ -801,9 +933,9 @@ export async function deleteCodexQuotaHistoryCycle(authIndex: string, cycleId: n
   }
 }
 
-export async function refreshUsageQuotas(authIndexes: string[], signal?: AbortSignal): Promise<UsageQuotaRefreshResponse> {
+export async function refreshUsageQuotas(authIndexes: string[], signal?: AbortSignal, keyViewer = false): Promise<UsageQuotaRefreshResponse> {
   // refresh 会创建后台任务，前端提交当前页所有 auth_index。
-  const response = await apiFetch(apiPath('/quota/refresh'), {
+  const response = await apiFetch(apiPath(keyViewer ? '/key-credentials/quota/refresh' : '/quota/refresh'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -837,13 +969,16 @@ export async function startUsageQuotaInspection(signal?: AbortSignal): Promise<U
 }
 
 
-export async function resetUsageQuota(authIndex: string, signal?: AbortSignal, grantId?: string, organizationId?: string): Promise<UsageQuotaResetResponse> {
+export async function resetUsageQuota(authIndex: string, signal?: AbortSignal, selection?: UsageQuotaResetSelection): Promise<UsageQuotaResetResponse> {
+  const params = selection && ('creditId' in selection
+    ? { credit_id: selection.creditId }
+    : { grant_id: selection.grantId, organization_id: selection.organizationId })
   const response = await apiFetch(apiPath('/quota/reset'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ auth_index: authIndex, ...(grantId ? { grant_id: grantId, organization_id: organizationId } : {}) }),
+    body: JSON.stringify({ auth_index: authIndex, ...params }),
     signal,
   })
   if (!response.ok) {
@@ -868,8 +1003,8 @@ export async function fetchClaudeResetGrants(authIndex: string, signal?: AbortSi
   return response.json()
 }
 
-export async function fetchUsageQuotaRefreshTask(authIndex: string, signal?: AbortSignal): Promise<UsageQuotaRefreshTaskResponse> {
-  const response = await apiFetch(apiPath(`/quota/refresh/${encodeURIComponent(authIndex)}`), { signal })
+export async function fetchUsageQuotaRefreshTask(authIndex: string, signal?: AbortSignal, keyViewer = false): Promise<UsageQuotaRefreshTaskResponse> {
+  const response = await apiFetch(apiPath(keyViewer ? `/key-credentials/quota/refresh/${encodeURIComponent(authIndex)}` : `/quota/refresh/${encodeURIComponent(authIndex)}`), { signal })
   if (!response.ok) {
     await parseApiError(response, `Failed to load usage quota refresh task: ${response.status}`)
   }
@@ -976,6 +1111,14 @@ export async function fetchAnalysisLatency(request: UsageRangeRequest, signal?: 
   return response.json()
 }
 
+export async function fetchAnalysisSubscriptionQuotas(signal?: AbortSignal): Promise<SubscriptionQuotaAnalysisResponse> {
+  const response = await apiFetch(apiPath('/usage/analysis/subscription-quotas'), { signal })
+  if (!response.ok) {
+    await parseApiError(response, `Failed to load subscription quota analysis: ${response.status}`)
+  }
+  return response.json()
+}
+
 export type CpaApiKeyOptionsRequest =
   | { scope: 'overview' | 'analysis' | 'request-events'; range: UsageRangeRequest }
   | { scope: 'realtime'; window: OverviewRealtimeWindow }
@@ -998,6 +1141,23 @@ export async function fetchCpaApiKeys(signal?: AbortSignal): Promise<CpaApiKeysR
     await parseApiError(response, `Failed to load CPA API keys: ${response.status}`)
   }
   return response.json()
+}
+
+export async function fetchCredentialAccess(id: string, signal: AbortSignal): Promise<import('./types').CredentialAccessResponse> {
+  const response = await apiFetch(apiPath(`/usage/api-keys/${encodeURIComponent(id)}/credential-access`), { signal })
+  if (!response.ok) await parseApiError(response, 'Failed to load credential access')
+  return response.json()
+}
+
+export async function saveCredentialAccess(id: string, { access: expected, options }: import('./types').CredentialAccessResponse, access: import('./types').CredentialAccess) {
+  const added = new Set(access.identityIds)
+  for (const existing of expected.identityIds) added.delete(existing)
+  const expectedAccounts = Object.fromEntries(options.filter(item => added.has(item.id))
+    .map(({ id, name, accountHash }) => [id, { name, accountHash }]))
+  const response = await apiFetch(apiPath(`/usage/api-keys/${encodeURIComponent(id)}/credential-access`), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected, access, expectedAccounts }),
+  })
+  if (!response.ok) await parseApiError(response, 'Failed to update credential access')
 }
 
 export async function fetchCpaApiKeySettings(signal?: AbortSignal): Promise<CpaApiKeySettingsResponse> {

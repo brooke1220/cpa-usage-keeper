@@ -45,7 +45,10 @@ describe('model catalog', () => {
     expect(localStorage.getItem('cpa-usage-keeper-credentials-list-preferences-v1')).toBeNull()
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Copy claude-model"]')!.click())
     expect(mocks.copy).toHaveBeenCalledWith('claude-model')
-    expect(container.textContent).toContain('Copied claude-model')
+    const notice = document.body.querySelector<HTMLElement>('[role="status"]')
+    expect(notice?.textContent).toBe('Copied claude-model')
+    expect(notice?.parentElement).toBe(document.body)
+    expect(container.contains(notice)).toBe(false)
     await act(async () => root.unmount())
     root = createRoot(container)
     await act(async () => root.render(<ModelCatalog />))
@@ -103,7 +106,7 @@ describe('model catalog', () => {
     ] })
     await act(async () => root.render(<ModelCatalog />))
     const filters = [...container.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')]
-    expect(filters.map((item) => item.textContent)).toEqual(['All11', 'Claude1', 'Gemini1', 'OpenAI1'])
+    expect(filters.map((item) => item.textContent)).toEqual(['All11', 'Claude1', 'Gemini1', 'MiniMax2', 'Mistral2', 'OpenAI1'])
     expect(ids()).toHaveLength(11)
     const articles = [...container.querySelectorAll('article')]
     const noOwner = articles.find((item) => item.querySelector('h3')?.textContent === 'team/no-owner-alias')!
@@ -127,6 +130,8 @@ describe('model catalog', () => {
       { id: 'route/mistral-small', owned_by: 'openai' },
       { id: 'team/no-icon-alias', owned_by: 'MiniMax' },
       { id: 'route/MiniMax-M2.5', owned_by: 'openai' },
+      { id: 'team/work-auto', owned_by: 'doubaowork' },
+      { id: 'team/zen-auto', owned_by: 'opencode-zen-free' },
     ] })
     await act(async () => root.render(<ModelCatalog />))
     const input = container.querySelector('input')!
@@ -134,8 +139,12 @@ describe('model catalog', () => {
       ['openai', ['route/gpt-model']],
       ['claude', ['route/claude-model']],
       ['privatevendor', []],
-      ['mistral', ['route/mistral-small']],
-      ['minimax', ['route/MiniMax-M2.5']],
+      ['mistral', ['route/mistral-small', 'team/vendor-alias']],
+      ['minimax', ['route/MiniMax-M2.5', 'team/no-icon-alias']],
+      // 展示名与原 owner 写法都能搜到同一品牌的模型。
+      ['doubao work', ['team/work-auto']],
+      ['doubaowork', ['team/work-auto']],
+      ['opencode-zen-free', ['team/zen-auto']],
       ['team/custom-model', ['team/custom-model']],
     ] as const) {
       await act(async () => {
@@ -199,6 +208,8 @@ describe('model catalog', () => {
     ['z.ai', 'zai', 'xxx/glm-5'],
     ['glm', 'zai', 'xxx/glm-5'],
     ['muse', 'muse', 'xxx/muse-spark'],
+    ['mistral', 'mistral', 'xxx/mistral-large-4'],
+    ['minimax', 'minimax', 'xxx/MiniMax-M4'],
   ])('restores the saved owner:%s filter after its brand icon is added', async (owner, icon, id) => {
     localStorage.setItem(MODEL_CATALOG_PREFERENCES_KEY, JSON.stringify({ version: 1, providerFilter: `owner:${owner}` }))
     mocks.fetch.mockResolvedValue({ data: [{ id, owned_by: 'openai' }] })
@@ -212,8 +223,8 @@ describe('model catalog', () => {
   })
 
   it.each([
-    'unknown', 'owner:custom', 'owner:mistral', 'owner:minimax', 'owner:   ',
-    'provider:custom', 'provider:mistral', 'provider:minimax', 'provider:constructor',
+    'unknown', 'owner:custom', 'owner:privatevendor', 'owner:   ',
+    'provider:custom', 'provider:privatevendor', 'provider:constructor',
   ])('restores the obsolete %s filter as All without a ghost option', async (savedFilter) => {
     localStorage.setItem(MODEL_CATALOG_PREFERENCES_KEY, JSON.stringify({ version: 1, providerFilter: savedFilter }))
     await act(async () => root.render(<ModelCatalog />))
@@ -255,9 +266,9 @@ describe('model catalog', () => {
     expect(loadModelProviderFilter()).toBe('all')
     localStorage.setItem(MODEL_CATALOG_PREFERENCES_KEY, JSON.stringify({ version: 99, providerFilter: 'provider:claude' }))
     expect(loadModelProviderFilter()).toBe('all')
-    expect(modelProvider('custom-model', 'google').icon).toBe('gemini')
+    expect(modelProvider('custom-model', 'google').brand?.id).toBe('gemini')
     expect(normalizeCatalog([{ id: 'custom-alias', owned_by: 'custom' }, { id: 'custom-alias' }, { id: '' }])).toEqual([
-      { id: 'custom-alias', owned_by: 'custom', provider: { key: 'owner:custom', label: 'custom' } },
+      { id: 'custom-alias', owned_by: 'custom', provider: { key: 'owner:custom', owner: 'custom' } },
     ])
   })
 })

@@ -2,3 +2,16 @@
 export function healthGreenThreshold(total: number): number {
   return Math.min(0.99, 0.9 + 0.045 * Math.max(0, Math.log10(total / 10)));
 }
+
+export function calculateHealthActivityLevel(successCount: number, failureCount: number): number {
+  const success = Number.isFinite(successCount) && successCount > 0 ? successCount : 0;
+  const failure = Number.isFinite(failureCount) && failureCount > 0 ? failureCount : 0;
+  const total = success + failure;
+  if (total === 0) return 0;
+  const rate = success / total;
+  if (rate < 0.5) return 1;
+  if (rate < 0.65) return 2;
+  if (rate < 0.8) return 3;
+  if (rate < healthGreenThreshold(total)) return 4;
+  return 5;
+}

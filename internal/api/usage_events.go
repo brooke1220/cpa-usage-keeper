@@ -82,6 +82,8 @@ type usageEventPayload struct {
 	CostUSD              float64                `json:"cost_usd"`
 	CostAvailable        bool                   `json:"cost_available"`
 	PricingStyle         string                 `json:"pricing_style,omitempty"`
+
+	Client *usageSessionClientPayload `json:"client"`
 }
 
 type usageEventTokenPayload struct {
@@ -117,6 +119,7 @@ type usageEventExportPayload struct {
 	ID                   string   `json:"id"`
 	Timestamp            string   `json:"timestamp"`
 	APIKey               string   `json:"api_key"`
+	APIKeyAlias          string   `json:"api_key_alias"`
 	CPAAPIKeyID          string   `json:"cpa_api_key_id"`
 	Source               string   `json:"source"`
 	SourceID             string   `json:"source_id,omitempty"`
@@ -135,10 +138,15 @@ type usageEventExportPayload struct {
 	XForwardedFor        *string  `json:"x_forwarded_for"`
 	UserAgent            *string  `json:"user_agent"`
 	ExecutorType         string   `json:"executor_type"`
+	Provider             string   `json:"provider"`
 	Result               string   `json:"result"`
 	StatusCode           *int     `json:"status_code,omitempty"`
 	Stream               *bool    `json:"stream,omitempty"`
 	Endpoint             string   `json:"endpoint"`
+	RequestID            string   `json:"request_id"`
+	ExecutionID          string   `json:"execution_id"`
+	SessionID            string   `json:"session_id"`
+	ParentSessionID      *string  `json:"parent_session_id"`
 	TTFTMS               *int64   `json:"ttft_ms"`
 	LatencyMS            int64    `json:"latency_ms"`
 	SpeedTPS             *float64 `json:"speed_tps"`
@@ -150,6 +158,9 @@ type usageEventExportPayload struct {
 	CacheReadRate        *float64 `json:"cache_read_rate"`
 	TotalTokens          int64    `json:"total_tokens"`
 	CostUSD              float64  `json:"cost_usd"`
+
+	CacheCreationShortTokens *int64 `json:"cache_creation_short_tokens"`
+	CacheCreationLongTokens  *int64 `json:"cache_creation_long_tokens"`
 }
 
 type usageEventStreamFunc func(func(servicedto.UsageEventRecord) error) error
@@ -534,6 +545,13 @@ func buildUsageEventsPayload(rows []servicedto.UsageEventRecord, resolver usageI
 		if row.ID != 0 {
 			id = strconv.FormatInt(row.ID, 10)
 		}
+		// 明细和实时推送按每条请求的入口 UA 识别，不沿用根会话的客户端。
+		var client *usageSessionClientPayload
+		if row.UserAgent != nil {
+			if clientID, name := helper.UsageClientFromUserAgent(*row.UserAgent); clientID != "" {
+				client = &usageSessionClientPayload{ID: clientID, Name: name}
+			}
+		}
 		payload = append(payload, usageEventPayload{
 			ID:                   id,
 			Timestamp:            timeutil.FormatStorageTime(row.Timestamp),
@@ -548,12 +566,13 @@ func buildUsageEventsPayload(rows []servicedto.UsageEventRecord, resolver usageI
 			ClientIP:             row.ClientIP,
 			XForwardedFor:        row.XForwardedFor,
 			UserAgent:            row.UserAgent,
+			Client:               client,
 			ExecutorType:         strings.TrimSpace(row.ExecutorType),
 			Endpoint:             strings.TrimSpace(row.Endpoint),
 			Source:               source,
 			SourceID:             row.SourceID,
 			SourceName:           resolver.pushSourceNames[row.SourceID],
-			SourceType:           identity.Type,
+			SourceType:           usageEventSourceType(row.AuthType, row.Provider, identity),
 			AuthIndex:            row.AuthIndex,
 			RequestID:            strings.TrimSpace(row.RequestID),
 			IsDelete:             isDelete,
@@ -618,7 +637,18 @@ func writeUsageEventRequestLogError(c *gin.Context, err error) {
 
 func buildUsageEventExportPayload(row servicedto.UsageEventRecord, resolver usageIdentityResolver, apiKeyInfos map[string]analysisAPIKeyInfo) usageEventExportPayload {
 	identity, matched := resolver.resolveEvent(row)
-	source, isIdentityDeleted := usageEventPublicSource(row, identity, matched)
+	source := usageEventExportSource(row, identity, matched)
+	isIdentityDeleted := row.SourceID == "" && strings.TrimSpace(row.AuthIndex) != ""
+	if matched {
+		isIdentityDeleted = identity.IsDeleted
+	}
+	sourceName := resolver.pushSourceNames[row.SourceID]
+	if sourceName == "" && matched {
+		sourceName = identity.DisplayName
+	}
+	if sourceName == "" {
+		sourceName = source
+	}
 	id := ""
 	if row.ID != 0 {
 		id = strconv.FormatInt(row.ID, 10)
@@ -630,12 +660,13 @@ func buildUsageEventExportPayload(row servicedto.UsageEventRecord, resolver usag
 	return usageEventExportPayload{
 		ID:                   id,
 		Timestamp:            timeutil.FormatStorageTime(row.Timestamp),
-		APIKey:               usageEventAPIKeyLabel(row.APIGroupKey, apiKeyInfos),
+		APIKey:               usageEventExportAPIKey(row.APIGroupKey, apiKeyInfos),
+		APIKeyAlias:          usageEventAPIKeyAlias(row.APIGroupKey, apiKeyInfos),
 		CPAAPIKeyID:          usageEventCPAAPIKeyID(row.APIGroupKey, apiKeyInfos),
 		Source:               source,
 		SourceID:             row.SourceID,
-		SourceName:           resolver.pushSourceNames[row.SourceID],
-		SourceType:           identity.Type,
+		SourceName:           sourceName,
+		SourceType:           usageEventSourceType(row.AuthType, row.Provider, identity),
 		AuthIndex:            strings.TrimSpace(row.AuthIndex),
 		IsIdentityDeleted:    isIdentityDeleted,
 		Model:                row.Model,
@@ -649,10 +680,15 @@ func buildUsageEventExportPayload(row servicedto.UsageEventRecord, resolver usag
 		XForwardedFor:        row.XForwardedFor,
 		UserAgent:            row.UserAgent,
 		ExecutorType:         strings.TrimSpace(row.ExecutorType),
+		Provider:             strings.TrimSpace(row.Provider),
 		Result:               result,
 		StatusCode:           row.StatusCode,
 		Stream:               row.Stream,
 		Endpoint:             strings.TrimSpace(row.Endpoint),
+		RequestID:            strings.TrimSpace(row.RequestID),
+		ExecutionID:          strings.TrimSpace(row.ExecutionID),
+		SessionID:            strings.TrimSpace(row.SessionID),
+		ParentSessionID:      row.ParentSessionID,
 		TTFTMS:               row.TTFTMS,
 		LatencyMS:            row.LatencyMS,
 		SpeedTPS:             usageEventSpeedTPS(row),
@@ -664,6 +700,28 @@ func buildUsageEventExportPayload(row servicedto.UsageEventRecord, resolver usag
 		CacheReadRate:        usageEventCacheReadRate(row),
 		TotalTokens:          row.TotalTokens,
 		CostUSD:              row.CostUSD,
+
+		CacheCreationShortTokens: row.CacheCreationShortTokens,
+		CacheCreationLongTokens:  row.CacheCreationLongTokens,
+	}
+}
+
+// usageEventExportSource preserves the original OAuth account label while
+// keeping API-key secrets out of exports by using the provider fallback.
+func usageEventExportSource(row servicedto.UsageEventRecord, identity resolvedUsageIdentity, matched bool) string {
+	if row.SourceID != "" && matched {
+		return identity.DisplayName
+	}
+	switch strings.ToLower(strings.TrimSpace(row.AuthType)) {
+	case "apikey":
+		return strings.TrimSpace(row.Provider)
+	case "oauth":
+		return strings.TrimSpace(row.Source)
+	default:
+		if source := strings.TrimSpace(row.Source); source != "" {
+			return source
+		}
+		return strings.TrimSpace(row.Provider)
 	}
 }
 
@@ -688,8 +746,10 @@ var usageEventsExportCSVHeader = []string{
 	"id",
 	"timestamp",
 	"api_key",
+	"api_key_alias",
 	"cpa_api_key_id",
 	"source",
+	"source_name",
 	"source_type",
 	"auth_index",
 	"is_identity_deleted",
@@ -701,10 +761,15 @@ var usageEventsExportCSVHeader = []string{
 	"effective_service_tier",
 	"response_service_tier",
 	"executor_type",
+	"provider",
 	"result",
 	"status_code",
 	"stream",
 	"endpoint",
+	"request_id",
+	"execution_id",
+	"session_id",
+	"parent_session_id",
 	"ttft_ms",
 	"latency_ms",
 	"speed_tps",
@@ -716,9 +781,10 @@ var usageEventsExportCSVHeader = []string{
 	"reasoning_tokens",
 	"cache_read_tokens",
 	"cache_creation_tokens",
+	"cache_creation_short_tokens",
+	"cache_creation_long_tokens",
 	"cache_read_rate",
 	"source_id",
-	"source_name",
 	"total_tokens",
 	"cost_usd",
 }
@@ -892,8 +958,10 @@ func usageEventExportCSVRecord(event usageEventExportPayload) []string {
 		event.Timestamp,
 		// 推送来源能控制 Key、模型、档位和端点等文本，导出时统一按文本防公式注入。
 		formatOptionalCSVText(&event.APIKey),
+		formatOptionalCSVText(&event.APIKeyAlias),
 		event.CPAAPIKeyID,
 		formatOptionalCSVText(&event.Source),
+		formatOptionalCSVText(&event.SourceName),
 		formatOptionalCSVText(&event.SourceType),
 		event.AuthIndex,
 		strconv.FormatBool(event.IsIdentityDeleted),
@@ -905,10 +973,15 @@ func usageEventExportCSVRecord(event usageEventExportPayload) []string {
 		formatOptionalCSVText(&event.EffectiveServiceTier),
 		formatOptionalCSVText(&event.ResponseServiceTier),
 		formatOptionalCSVText(&event.ExecutorType),
+		formatOptionalCSVText(&event.Provider),
 		event.Result,
 		formatOptionalInt(event.StatusCode),
 		formatOptionalBool(event.Stream),
 		formatOptionalCSVText(&event.Endpoint),
+		formatOptionalCSVText(&event.RequestID),
+		formatOptionalCSVText(&event.ExecutionID),
+		formatOptionalCSVText(&event.SessionID),
+		formatOptionalCSVText(event.ParentSessionID),
 		formatOptionalInt64(event.TTFTMS),
 		strconv.FormatInt(event.LatencyMS, 10),
 		formatOptionalFloat64(event.SpeedTPS),
@@ -920,9 +993,10 @@ func usageEventExportCSVRecord(event usageEventExportPayload) []string {
 		strconv.FormatInt(event.ReasoningTokens, 10),
 		strconv.FormatInt(event.CacheReadTokens, 10),
 		strconv.FormatInt(event.CacheCreationTokens, 10),
+		formatOptionalInt64(event.CacheCreationShortTokens),
+		formatOptionalInt64(event.CacheCreationLongTokens),
 		formatOptionalFloat64(event.CacheReadRate),
 		event.SourceID,
-		formatOptionalCSVText(&event.SourceName),
 		strconv.FormatInt(event.TotalTokens, 10),
 		strconv.FormatFloat(event.CostUSD, 'f', -1, 64),
 	}
@@ -982,6 +1056,29 @@ func usageEventAPIKeyLabel(apiGroupKey string, apiKeyInfos map[string]analysisAP
 	return analysisAPIKeyLabel(apiKey, apiKeyInfos)
 }
 
+// usageEventExportAPIKey 导出始终输出脱敏后的密钥本身，与 api_key_alias 分列便于导回核验。
+func usageEventExportAPIKey(apiGroupKey string, apiKeyInfos map[string]analysisAPIKeyInfo) string {
+	apiKey := strings.TrimSpace(apiGroupKey)
+	if apiKey == "" {
+		return ""
+	}
+	if info, ok := apiKeyInfos[apiKey]; ok && info.MaskedKey != "" {
+		return info.MaskedKey
+	}
+	return helper.RedactSensitiveValue(apiKey)
+}
+
+func usageEventAPIKeyAlias(apiGroupKey string, apiKeyInfos map[string]analysisAPIKeyInfo) string {
+	apiKey := strings.TrimSpace(apiGroupKey)
+	if apiKey == "" {
+		return ""
+	}
+	if info, ok := apiKeyInfos[apiKey]; ok {
+		return info.Alias
+	}
+	return ""
+}
+
 func usageEventCPAAPIKeyID(apiGroupKey string, apiKeyInfos map[string]analysisAPIKeyInfo) string {
 	apiKey := strings.TrimSpace(apiGroupKey)
 	if apiKey == "" {
@@ -995,7 +1092,7 @@ func usageEventCPAAPIKeyID(apiGroupKey string, apiKeyInfos map[string]analysisAP
 
 func usageEventPublicSource(row servicedto.UsageEventRecord, identity resolvedUsageIdentity, matched bool) (string, bool) {
 	if matched {
-		return identity.DisplayName, false
+		return identity.DisplayName, identity.IsDeleted
 	}
 	isDelete := row.SourceID == "" && strings.TrimSpace(row.AuthIndex) != ""
 	switch strings.TrimSpace(row.AuthType) {
@@ -1006,6 +1103,16 @@ func usageEventPublicSource(row servicedto.UsageEventRecord, identity resolvedUs
 	default:
 		return strings.TrimSpace(row.Provider), isDelete
 	}
+}
+
+func usageEventSourceType(authType, provider string, identity resolvedUsageIdentity) string {
+	if identity.Type != "" {
+		return identity.Type
+	}
+	if strings.EqualFold(strings.TrimSpace(authType), "oauth") {
+		return strings.TrimSpace(provider)
+	}
+	return ""
 }
 
 func loadUsageEventModelFilterOptions(c *gin.Context, usageProvider service.UsageProvider) ([]string, error) {

@@ -1,4 +1,5 @@
 import { ChartLifecycleProvider, useChartRefresh, type ChartRefreshSignal } from '@/components/usage/charts/chartLifecycle';
+import { useFirstRevealGate, useFirstRevealRegistry, type FirstRevealRegistry } from '@/components/usage/FirstRevealMotion';
 import { UsageComparisonCharts } from '@/components/usage/UsageComparisonCharts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,12 +15,10 @@ import {
   StatCards,
   TimeRangeControl,
   useRecentActivityWindow,
-  useSparklines,
   useUsageActivityData,
   useUsageComparisonsData,
 } from '@/components/usage';
-import type { UsageOverviewPayload } from '@/components/usage/hooks/useUsageData';
-import { getCurrentOverviewUsage, getDailyAverageCardUsage, getOverviewDisplayLoading, isDailyAverageRange } from '@/utils/usage/overview';
+import { getCurrentOverviewUsage, getOverviewDisplayLoading } from '@/utils/usage/overview';
 import { clampStoredUsageRangeStateToCurrentBounds, resolveUsageRangeRecoveryTimeZone, type StoredUsageRangeState } from '@/utils/usage/customRange';
 import { buildUsageRangeQuery } from '@/utils/usage/rangeQuery';
 import { InlineNotice } from '@/components/ui/InlineNotice';
@@ -137,9 +136,10 @@ export interface KeyOverviewPageProps {
   apiKey?: AuthSessionAPIKeySummary;
   onNavigate: (path: KeyViewerPath) => void;
   onAuthRequired?: () => void;
+  firstRevealRegistry?: FirstRevealRegistry;
 }
 
-export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthRequired }: KeyOverviewPageProps) {
+export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthRequired, firstRevealRegistry }: KeyOverviewPageProps) {
   const { t } = useTranslation();
   const isMobile = useMediaQuery('(max-width: 768px)');
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
@@ -147,11 +147,24 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
   const [timeRangeState, setTimeRangeState] = useState<StoredUsageRangeState>(loadTimeRange);
   const { range: timeRange, customRange } = timeRangeState;
   const [realtimeWindow, setRealtimeWindow] = useState<OverviewRealtimeWindow>(loadRealtimeWindow);
-  const [usage, setUsage] = useState<UsageOverviewPayload | null>(null);
-  const [loadedUsageRange, setLoadedUsageRange] = useState<string | null>(null);
+  const [loadedUsage, setLoadedUsage] = useState<{
+    data: UsageOverviewResponse;
+    receivedAt: number;
+    rangeKey: string | null;
+    apiKey: AuthSessionAPIKeySummary | undefined;
+  } | null>(null);
   const [realtime, setRealtime] = useState<OverviewRealtimeBlock | null>(null);
   const [loading, setLoading] = useState(false);
   const [realtimeLoading, setRealtimeLoading] = useState(false);
+  const [settledOverviewScope, setSettledOverviewScope] = useState<{
+    apiKey: AuthSessionAPIKeySummary | undefined;
+    rangeKey: string;
+  } | null>(null);
+  const [settledRealtimeScope, setSettledRealtimeScope] = useState<{
+    apiKey: AuthSessionAPIKeySummary | undefined;
+    window: OverviewRealtimeWindow;
+  } | null>(null);
+  const [hasRevealedOverview, setHasRevealedOverview] = useState(false);
   const [error, setError] = useState('');
   const [realtimeError, setRealtimeError] = useState('');
   const [manualRefreshLoading, setManualRefreshLoading] = useState(false);
@@ -160,7 +173,6 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
   const [realtimeChartRefresh, setRealtimeChartRefresh] = useState<ChartRefreshSignal>();
   const overviewRequestControllerRef = useRef<AbortController | null>(null);
   const realtimeRequestControllerRef = useRef<AbortController | null>(null);
-  const loadedUsageAPIKeyRef = useRef<AuthSessionAPIKeySummary | undefined>(undefined);
   const loadedRealtimeAPIKeyRef = useRef<AuthSessionAPIKeySummary | undefined>(undefined);
   const usageRangeQuery = useMemo(() => buildUsageRangeQuery({
     range: timeRange,
@@ -170,8 +182,8 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
   }), [customRange?.end, customRange?.start, customRange?.unit, timeRange]);
   const usageRangeQueryKey = usageRangeQuery.valid ? buildUsageStatsQueryKey(usageRangeQuery) : null;
   // 暂缓期间仅保留同范围、同 Viewer 的已提交费用，避免旧范围或旧账号显示为当前结果。
-  const visibleUsage = loadedUsageAPIKeyRef.current === apiKey
-    ? getCurrentOverviewUsage(usage, usageRangeQueryKey, loadedUsageRange)
+  const visibleUsage = loadedUsage && loadedUsage.apiKey === apiKey
+    ? getCurrentOverviewUsage(loadedUsage.data, usageRangeQueryKey, loadedUsage.rangeKey)
     : null;
   const visibleRealtime = loadedRealtimeAPIKeyRef.current === apiKey && realtime?.window === realtimeWindow ? realtime : null;
   const {
@@ -249,9 +261,7 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
     try {
       const overview = await fetchKeyOverview(usageRangeQuery, controller.signal);
       if (overviewRequestControllerRef.current !== controller) return;
-      loadedUsageAPIKeyRef.current = apiKey;
-      setUsage(overview as UsageOverviewResponse as UsageOverviewPayload);
-      setLoadedUsageRange(usageRangeQueryKey);
+      setLoadedUsage({ data: overview, receivedAt: Date.now(), rangeKey: usageRangeQueryKey, apiKey });
       if (options.replayCharts) markOverviewLoaded(overview);
     } catch (nextError) {
       if (controller.signal.aborted) return;
@@ -263,6 +273,9 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
       setError(isCostsBusy(nextError) ? 'COSTS_BUSY' : nextError instanceof Error ? nextError.message : 'KEY_OVERVIEW_LOAD_FAILED');
     } finally {
       if (overviewRequestControllerRef.current === controller) {
+        if (usageRangeQueryKey) {
+          setSettledOverviewScope({ apiKey, rangeKey: usageRangeQueryKey });
+        }
         setLoading(false);
         overviewRequestControllerRef.current = null;
       }
@@ -296,6 +309,7 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
       setRealtimeError(isCostsBusy(nextError) ? 'COSTS_BUSY' : 'KEY_OVERVIEW_REALTIME_LOAD_FAILED');
     } finally {
       if (realtimeRequestControllerRef.current === controller) {
+        setSettledRealtimeScope({ apiKey, window: realtimeWindow });
         setRealtimeLoading(false);
         realtimeRequestControllerRef.current = null;
       }
@@ -354,23 +368,45 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
     }
   }, [realtimeWindow]);
 
-  const overviewDisplayLoading = getOverviewDisplayLoading({ loading: loading || error === 'COSTS_BUSY', hasUsage: Boolean(visibleUsage) });
-  const currentOverviewUsage = visibleUsage;
-  const reserveDailyAverageCard = isDailyAverageRange({
-    range: timeRange,
-    customUnit: customRange?.unit,
-    customStart: customRange?.start,
-    customEnd: customRange?.end,
+  const isOverviewScopeSettled = usageRangeQueryKey !== null
+    && settledOverviewScope?.apiKey === apiKey
+    && settledOverviewScope?.rangeKey === usageRangeQueryKey;
+  // 首轮总览请求及范围/密钥切换的请求启动前保持 pending，避免首帧渲染 0 值卡片并重播入场动效。
+  const overviewPending = loading
+    || (page === 'overview' && usageRangeQuery.valid && !visibleUsage && !isOverviewScopeSettled);
+  const overviewDisplayLoading = getOverviewDisplayLoading({
+    loading: overviewPending || error === 'COSTS_BUSY',
+    hasUsage: Boolean(visibleUsage),
   });
-  const dailyAverageCardUsage = getDailyAverageCardUsage(currentOverviewUsage, visibleUsage, reserveDailyAverageCard, loading);
-  const {
-    requestsSparkline,
-    tokensSparkline,
-    rpmSparkline,
-    tpmSparkline,
-    cacheReadRateSparkline,
-    costSparkline,
-  } = useSparklines({ usage: visibleUsage, loading });
+  if (page === 'overview' && !overviewPending && !hasRevealedOverview) {
+    setHasRevealedOverview(true);
+  }
+  // 首轮总览揭幕后，同页切换时间范围或 COSTS_BUSY 轮询不再退回 opacity: 0 重播入场。
+  const overviewEnterReady = hasRevealedOverview || !overviewPending || Boolean(visibleUsage);
+
+  const isRealtimeScopeSettled = settledRealtimeScope?.apiKey === apiKey
+    && settledRealtimeScope?.window === realtimeWindow;
+  // 首次进入实时页或切换窗口/密钥后，在请求尚未完成前保持 loading，避免先渲染空 5 卡网格。
+  const realtimePending = realtimeLoading
+    || (realtimeError === 'COSTS_BUSY' && !visibleRealtime)
+    || (page === 'realtime' && !visibleRealtime && !realtimeError && !isRealtimeScopeSettled);
+
+  const fallbackFirstRevealRegistry = useFirstRevealRegistry();
+  const activeFirstRevealRegistry = firstRevealRegistry ?? fallbackFirstRevealRegistry;
+  const overviewFirstReveal = useFirstRevealGate({
+    registry: activeFirstRevealRegistry,
+    scopeKey: 'overview',
+    enabled: page === 'overview',
+    ready: !overviewDisplayLoading && Boolean(visibleUsage),
+    lockSignature: JSON.stringify([usageRangeQueryKey, apiKey?.id ?? null]),
+  });
+  const realtimeFirstReveal = useFirstRevealGate({
+    registry: activeFirstRevealRegistry,
+    scopeKey: 'realtime',
+    enabled: page === 'realtime',
+    ready: !(realtimePending && !visibleRealtime) && Boolean(visibleRealtime?.insights),
+    lockSignature: JSON.stringify([realtimeWindow, apiKey?.id ?? null]),
+  });
 
   const refreshDisabled = manualRefreshLoading;
   const handleManualRefresh = useCallback(async () => {
@@ -399,7 +435,7 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
     <KeyViewerShell
       activePage={page}
       apiKey={apiKey}
-      loading={page === 'overview' && loading && !visibleUsage}
+      loading={page === 'overview' && overviewPending && !visibleUsage}
       filters={page === 'overview' ? [<TimeRangeControl key="range" value={timeRange} customRange={customRange} timeZone={rangeTimeZone} onChange={handleTimeRangeChange} ariaLabel={t('usage_stats.range_filter')} labelInsideTrigger />] : []}
       onRefresh={() => void handleManualRefresh()}
       refreshing={manualRefreshLoading}
@@ -410,22 +446,15 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
       {page === 'overview' && <>
       {(displayError || displayComparisonsError) && <InlineNotice variant="danger">{displayError || displayComparisonsError}</InlineNotice>}
 
-      <ChartLifecycleProvider queryKey={JSON.stringify([usageRangeQueryKey, apiKey?.id])} source={visibleUsage} refreshSignal={overviewChartRefresh}>
-        <StatCards
+      <StatCards
         usage={visibleUsage}
+        range={usageRangeQuery}
+        receivedAt={loadedUsage?.receivedAt ?? null}
         loading={overviewDisplayLoading}
-        dailyAverageUsage={dailyAverageCardUsage}
-        reserveDailyAverage={reserveDailyAverageCard}
-        sparklines={{
-          requests: requestsSparkline,
-          tokens: tokensSparkline,
-          rpm: rpmSparkline,
-          tpm: tpmSparkline,
-          cacheReadRate: cacheReadRateSparkline,
-          cost: costSparkline,
-        }}
+        enterReady={overviewEnterReady}
+        firstReveal={overviewFirstReveal}
+        refreshRevision={overviewChartRefresh?.revision}
       />
-      </ChartLifecycleProvider>
 
       <RecentActivityPanel
         activity={activity}
@@ -434,11 +463,12 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
         window={activityWindow}
         windowIsCurrent={activityWindowIsCurrent}
         requestIdentity={activityRequestIdentity}
+        enterReady={overviewEnterReady}
         onWindowChange={setActivityWindow}
       />
 
       <ChartLifecycleProvider queryKey={JSON.stringify([usageRangeQueryKey, apiKey?.id])} source={overviewComparisons} refreshSignal={comparisonChartRefresh}>
-        <UsageComparisonCharts isDark={resolvedTheme === 'dark'} isMobile={isMobile} comparisons={overviewComparisons ?? undefined} loading={comparisonsLoading || (comparisonsError === 'COSTS_BUSY' && !overviewComparisons)} keyViewer />
+        <UsageComparisonCharts isDark={resolvedTheme === 'dark'} isMobile={isMobile} comparisons={overviewComparisons ?? undefined} loading={comparisonsLoading || (comparisonsError === 'COSTS_BUSY' && !overviewComparisons)} enterReady={overviewEnterReady} keyViewer />
       </ChartLifecycleProvider>
       </>}
 
@@ -447,7 +477,8 @@ export function KeyOverviewPage({ page = 'overview', apiKey, onNavigate, onAuthR
         modelSpeedPreferenceScope={apiKey?.id ? `key-viewer:${apiKey.id}` : null}
         modelSpeedQueryKey={JSON.stringify([realtimeWindow, apiKey?.id ?? null])}
         chartRefreshSignal={realtimeChartRefresh}
-        loading={realtimeLoading || (realtimeError === 'COSTS_BUSY' && !visibleRealtime)}
+        firstReveal={realtimeFirstReveal}
+        loading={realtimePending}
         error={displayRealtimeError}
         window={realtimeWindow}
         onWindowChange={setRealtimeWindow}

@@ -72,17 +72,30 @@ describe('credentialViewModels', () => {
     expect(cleared.row.priorityLabel).toBe('P0')
   })
 
-  it('uses Muse only for Meta credential brand fields, preserving user names and raw identities', () => {
+  it('carries subscription billing and period token totals into the open detail', () => {
+    const billing = {
+      auto_renew: false, interval: 'month', interval_count: 1,
+      current_period_start: '2026-11-23T18:20:00+08:00', current_period_end: '2026-12-23T18:20:00+08:00',
+      remind_at: '2026-12-16T18:20:00+08:00', urgent_at: '2026-12-20T18:20:00+08:00',
+      last_renewed_at: null, last_renewed_by: null,
+    } as const
+    const selection = { kind: 'credential' as const, row: buildCredentialRows([identity({ subscription_billing: null })])[0] }
+    const renewed = updateCredentialDetailStats(selection, identity({ subscription_billing: billing, period_stats: { total_requests: 3, success_count: 3, failure_count: 0, input_tokens: 900, cache_read_tokens: 300, total_tokens: 1500 } }))
+    expect(renewed.row.identity.subscription_billing).toEqual(billing)
+    expect(renewed.row).toMatchObject({ inputTokens: 900, cacheReadTokens: 300 })
+    // 清除订阅后详情也同步清空，而不是保留旧值。
+    expect(updateCredentialDetailStats(renewed, identity({ subscription_billing: null })).row.identity.subscription_billing).toBeNull()
+  })
+
+  it('keeps user names on credentials and raw provider and type labels on AI providers', () => {
     const meta = identity({ type: 'meta', provider: 'Meta', displayName: 'My Meta account', alias: 'My Meta account' })
     const [credential] = buildCredentialRows([meta])
     const [provider] = buildAiProviderCredentialRows([{ ...meta, auth_type: 2 }])
 
-    expect(credential).toMatchObject({ displayName: 'My Meta account', providerLabel: 'Muse', typeLabel: 'Muse', identity: meta })
+    expect(credential).toMatchObject({ displayName: 'My Meta account', identity: meta })
     expect(provider).toMatchObject({ displayName: 'My Meta account', providerLabel: 'Meta', typeLabel: 'meta' })
     expect(buildCredentialRows([{ ...meta, displayName: 'Meta', alias: 'Meta' }])[0].displayName).toBe('Meta')
-    expect(buildCredentialRows([{ ...meta, provider: 'My Meta Team' }])[0].providerLabel).toBe('My Meta Team')
-    expect(buildCredentialRows([{ ...meta, type: 'claude', provider: 'meta' }])[0].providerLabel).toBe('meta')
-    expect(buildCredentialRows([{ ...meta, type: ' META ', provider: '' }])[0]).toMatchObject({ providerLabel: 'Muse', typeLabel: 'Muse' })
+    expect(buildAiProviderCredentialRows([{ ...meta, auth_type: 2, provider: 'My Meta Team' }])[0].providerLabel).toBe('My Meta Team')
   })
 
   it('splits usage identities by auth type while keeping deleted rows for traffic display', () => {
@@ -248,6 +261,18 @@ describe('credentialViewModels', () => {
     ])
   })
 
+  it('drops stale plugin quota, keeps the saved plan and excludes unsupported requests', () => {
+    const zcode = identity({ type: 'zcode', plugin_quota_supported: false, subscription: { provider: 'zcode', plan: 'GLM Coding Lite', tierName: 'Coding Plan' } })
+    const cache = new Map([['auth-1', quotaResponse('auth-1', [{ key: 'five_hour', remainingFraction: 0.5 }], null, { provider: 'zcode', plan: 'Coding Pro', tierName: 'Coding Plan' })]])
+    const [row] = buildCredentialRows([zcode], cache)
+    expect(selectQuotaEligibleAuthIndexes([zcode])).toEqual([])
+    expect(row.displayQuotas).toEqual([])
+    expect(row.subscriptionBadge?.fallbackLabel).toBe('Lite')
+    const [enabled] = buildCredentialRows([{ ...zcode, plugin_quota_supported: true }], cache)
+    expect(enabled.subscriptionBadge?.fallbackLabel).toBe('Pro')
+    expect(enabled.displayQuotas[0].barPercent).toBe(50)
+  })
+
   it('selects only active current-page credentials for quota requests', () => {
     const rows = [
       identity({ id: '1', auth_type: 1, identity: 'active-credential' }),
@@ -283,7 +308,6 @@ describe('credentialViewModels', () => {
     const rows = buildCredentialRows([identity({ identity: 'auth-1', displayName: 'Claude Auth', total_requests: 10, success_count: 9, input_tokens: 1000, cache_read_tokens: 250, total_tokens: 1500 })], quotas)
 
     expect(rows[0].displayName).toBe('Claude Auth')
-    expect(rows[0].typeLabel).toBe('claude')
     expect(rows[0].totalRequests).toBe(10)
     expect(rows[0].successCount).toBe(9)
     expect(rows[0].failureCount).toBe(0)
