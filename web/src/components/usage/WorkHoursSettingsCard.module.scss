@@ -282,7 +282,7 @@
   }
 }
 
-.save:global(.btn) {
+.save {
   min-width: 88px;
   height: 40px;
   min-height: 40px;
@@ -322,14 +322,14 @@
     grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
   }
 
-  .save:global(.btn) {
+  .save {
     grid-column: 1 / -1;
     width: 100%;
   }
 
   .time,
   .endOfDayToggle,
-  .save:global(.btn),
+  .save,
   .range {
     height: 44px;
     min-height: 44px;

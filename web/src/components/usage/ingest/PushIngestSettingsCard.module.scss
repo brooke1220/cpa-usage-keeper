@@ -15,7 +15,7 @@
     margin-bottom: 20px;
   }
 
-  :global(.btn):focus-visible {
+  button:focus-visible {
     outline: 2px solid var(--text-primary);
     outline-offset: 3px;
   }
@@ -115,7 +115,7 @@
   user-select: all;
 }
 
-.copyButton:global(.btn) {
+.copyButton {
   min-height: 36px;
   white-space: nowrap;
 
@@ -139,13 +139,13 @@
   min-height: 44px;
 }
 
-.createButton:global(.btn) {
+.createButton {
   min-height: 44px;
   background: var(--text-primary);
   border-color: var(--text-primary);
   color: var(--bg-secondary);
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--text-secondary);
     border-color: var(--text-secondary);
   }
@@ -268,13 +268,13 @@
   align-items: center;
   gap: 8px;
 
-  :global(.btn) { min-height: 36px; }
+  button { min-height: 36px; }
 }
 
-.dangerAction:global(.btn) {
+.dangerAction {
   color: var(--push-warning-text);
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--warning-bg);
     color: var(--push-warning-text);
   }
@@ -285,7 +285,7 @@
   flex-direction: column;
   gap: 16px;
 
-  :global(.btn):focus-visible {
+  button:focus-visible {
     outline: 2px solid var(--text-primary);
     outline-offset: 3px;
   }
@@ -392,22 +392,22 @@
   .actions {
     width: 100%;
 
-    :global(.btn) { min-height: 44px; }
+    button { min-height: 44px; }
   }
 
-  .copyButton:global(.btn) { min-height: 44px; }
+  .copyButton { min-height: 44px; }
   .nameInput { font-size: 16px; }
   .switch { min-height: 44px; }
 }
 
 @media (max-width: 480px) {
   .issued .copyRow { grid-template-columns: minmax(0, 1fr); }
-  .issued .copyButton:global(.btn) { min-height: 44px; }
+  .issued .copyButton { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card :global(.btn),
-  .issued :global(.btn),
+  .card button,
+  .issued button,
   .track,
   .thumb { transition: none; }
 }

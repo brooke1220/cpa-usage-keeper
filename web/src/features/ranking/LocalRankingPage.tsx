@@ -103,14 +103,14 @@ export function LocalRankingPage({ refreshToken = 0, onAuthRequired, onProfileUp
             : <RankingLeaderboardResults scope="local" metric={metric} entries={rows} onEditLocalProfile={openProfile} />}
     </article>
     <Modal open={editing !== null} title={t('ranking.local_profile_edit')} onClose={() => { if (!saving) setEditing(null); }}
-      closeDisabled={saving} width={600} className={styles.profileModal} footer={<>
+      closeDisabled={saving} width={600} className={styles.profileModal} bodyClassName={styles.profileModalBody} footer={<>
         <Button variant="secondary" appearance="action" onClick={() => setEditing(null)} disabled={saving}>{t('common.cancel')}</Button>
         <Button appearance="action" onClick={() => void saveProfile()} loading={saving} data-ranking-local-profile-save>{t('ranking.local_profile_save')}</Button>
       </>}>
       {editing && <div className={styles.profileModalContent}>
         <div className={styles.joinForm}>
           <Input name="local-ranking-key-alias" value={alias} onChange={event => setAlias(event.target.value)} label={t('ranking.local_profile_alias')}
-            hint={t('ranking.local_profile_alias_hint')} placeholder={editing.key_alias ? undefined : editing.display_name} autoComplete="off" disabled={saving} />
+            size="lg" variant="subtle" hint={<span className={styles.aliasHint}>{t('ranking.local_profile_alias_hint')}</span>} placeholder={editing.key_alias ? undefined : editing.display_name} autoComplete="off" disabled={saving} />
           <div className={styles.avatarField}><span className={styles.fieldLabel}>{t('ranking.avatar')}</span>
             <AvatarPicker value={avatarID} onChange={setAvatarID} t={t} disabled={saving} />
           </div>

@@ -51,6 +51,7 @@ export function RankingToolbar({
           options={periodOptions}
           onChange={(value) => onPeriodChange(value as RankingPeriod)}
           className={styles.periodSelect}
+          triggerClassName={styles.periodTrigger}
           ariaLabel={currentPeriodLabel}
           dropdownMinWidth={180}
           fullWidth={false}
@@ -83,6 +84,7 @@ export function RankingMetricSelect({ metric, onMetricChange }: RankingMetricSel
       options={metricOptions}
       onChange={(value) => onMetricChange(value as RankingMetric)}
       className={styles.titleMetricSelect}
+      triggerClassName={styles.titleMetricTrigger}
       ariaLabel={`${t('ranking.metric_label')}: ${currentMetricLabel}`}
       dropdownMinWidth={260}
       fullWidth={false}
